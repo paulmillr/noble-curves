@@ -859,7 +859,10 @@ function createBlsSig<P, S>(
     aggregatePublicKeys(publicKeys: (PubPoint | BLSInput)[]): PubPoint {
       aNonEmpty(publicKeys);
       publicKeys = publicKeys.map((pub) => normPub(pub));
-      const agg = (publicKeys as PubPoint[]).reduce((sum, p) => sum.add(p), PubPoint.ZERO);
+      const sum = (publicKeys as PubPoint[]).reduce((acc, p) => acc.add(p), PubPoint.ZERO);
+      // A sum at infinity, such as P + (-P), is a non-canonical projective zero:
+      // return the canonical ZERO, which encodes as the infinity point.
+      const agg = sum.is0() ? PubPoint.ZERO : sum;
       agg.assertValidity();
       return agg;
     },
@@ -869,7 +872,9 @@ function createBlsSig<P, S>(
     aggregateSignatures(signatures: (SigPoint | BLSInput)[]): SigPoint {
       aNonEmpty(signatures);
       signatures = signatures.map((sig) => normSig(sig));
-      const agg = (signatures as SigPoint[]).reduce((sum, s) => sum.add(s), SigPoint.ZERO);
+      const sum = (signatures as SigPoint[]).reduce((acc, s) => acc.add(s), SigPoint.ZERO);
+      // Same canonical ZERO as in aggregatePublicKeys.
+      const agg = sum.is0() ? SigPoint.ZERO : sum;
       agg.assertValidity();
       return agg;
     },

@@ -960,6 +960,25 @@ describe('bls12-381 encoding', () => {
     it('throws on invalid pubkeys', () => {
       throws(() => blsl.aggregatePublicKeys([VALID_G1, INVALID_G1]));
     });
+
+    it('returns infinity when the keys sum to zero', () => {
+      const agg = blsl.aggregatePublicKeys([VALID_G1, VALID_G1.negate()]);
+      eql(agg.equals(G1Point.ZERO), true);
+      eql(bytesToHex(agg.toBytes(true)), 'c0' + '00'.repeat(47));
+    });
+  });
+
+  describe('aggregateSignatures', () => {
+    it('returns infinity when the signatures sum to zero', () => {
+      const secretKey = new Uint8Array(32);
+      secretKey[31] = 1;
+      const longSig = blsl.sign(blsl.hash(Uint8Array.of(1)), secretKey);
+      const longAgg = blsl.aggregateSignatures([longSig, longSig.negate()]);
+      eql(bytesToHex(blsl.Signature.toBytes(longAgg)), 'c0' + '00'.repeat(95));
+      const shortSig = blss.sign(blss.hash(Uint8Array.of(1)), secretKey);
+      const shortAgg = blss.aggregateSignatures([shortSig, shortSig.negate()]);
+      eql(bytesToHex(blss.Signature.toBytes(shortAgg)), 'c0' + '00'.repeat(47));
+    });
   });
 });
 
