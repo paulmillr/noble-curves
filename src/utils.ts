@@ -190,8 +190,13 @@ export function astring(value: unknown, title: string = ''): string {
   }
   return value;
 }
+// Brand check via the built-in tag: plain, null-prototype, class-instance, cross-realm and Proxy
+// objects all report "[object Object]"; exotic built-ins (Date, Map, RegExp, Error, Promise, boxed
+// primitives, ArrayBuffer, typed arrays, arguments...) report their own tag and are rejected
+// instead of being silently treated as an empty options object.
 /**
- * Asserts something is a plain object-ish value, not null or array.
+ * Asserts something is an ordinary object: not null, an array, an ArrayBuffer view, or another
+ * exotic built-in such as Date or Map. Prototype and realm do not matter.
  * @param value - Value to validate.
  * @param title - Label included in thrown errors.
  * @returns The validated object.
@@ -204,13 +209,48 @@ export function astring(value: unknown, title: string = ''): string {
  * ```
  */
 export function aobject<T extends Record<string, any>>(value: T, title: string = 'object'): T {
-  if (value === null || typeof value !== 'object' || Array.isArray(value))
+  if (
+    value === null ||
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    ArrayBuffer.isView(value) ||
+    Object.prototype.toString.call(value) !== '[object Object]'
+  )
     throw new TypeError(
       title === 'object'
         ? 'expected valid options object'
         : `"${title}" expected object, got type=${typeof value}`
     );
   return value;
+}
+
+const hasOwn = (o: object, k: PropertyKey): boolean => Object.prototype.hasOwnProperty.call(o, k);
+
+/**
+ * Reads an optional option key once.
+ * Own properties (data or getter) are used as-is. Keys inherited from `Object.prototype` are
+ * treated as absent (prototype pollution is never consumed); keys inherited from any other
+ * prototype are rejected.
+ * @param options - Validated options object.
+ * @param key - Option name to read.
+ * @returns The option value, or undefined if omitted.
+ * @throws If the key is inherited from a prototype other than `Object.prototype`. {@link TypeError}
+ * @example
+ * ```ts
+ * const flag = _getOwnOption({ flag: true }, 'flag');
+ * ```
+ * @internal
+ */
+export function _getOwnOption<T, K extends keyof T>(options: T, key: K): T[K] {
+  const o = options as object;
+  if (hasOwn(o, key)) return options[key];
+  if (!(key in o)) return undefined as T[K];
+  for (let p = Object.getPrototypeOf(o); p !== null; p = Object.getPrototypeOf(p)) {
+    if (!hasOwn(p, key)) continue;
+    if (p === Object.prototype) return undefined as T[K]; // pollution: ignore
+    throw new TypeError(`param "${String(key)}" is invalid: expected own property`);
+  }
+  return undefined as T[K];
 }
 /**
  * Asserts something is a function.
@@ -669,10 +709,10 @@ export function bitLen(n: bigint): number {
  * NOTE: first bit position is 0 (same as arrays)
  * Same as `!!+Array.from(n.toString(2)).reverse()[pos]`
  * @param n - Source value.
- * @param pos - Bit position. Negative positions are passed through to raw
- *   bigint shift semantics; because the mask is built as `1n << pos`,
- *   they currently collapse to `0n` and make the helper a no-op.
+ * @param pos - Bit position, a non-negative safe integer.
  * @returns Bit as bigint.
+ * @throws On wrong argument types. {@link TypeError}
+ * @throws On wrong argument ranges or values. {@link RangeError}
  * @example
  * Gets single bit at position.
  *
@@ -682,17 +722,18 @@ export function bitLen(n: bigint): number {
  */
 export function bitGet(n: bigint, pos: number): bigint {
   if (typeof n !== 'bigint') throw new TypeError('"n" expected bigint, got type=' + typeof n);
-  asafenumber(pos, 'pos');
+  anumber(pos, 'pos');
   return (n >> BigInt(pos)) & _1n;
 }
 
 /**
  * Sets single bit at position.
  * @param n - Source value.
- * @param pos - Bit position. Negative positions are passed through to raw bigint shift semantics,
- *   so they currently behave like left shifts.
+ * @param pos - Bit position, a non-negative safe integer.
  * @param value - Whether the bit should be set.
  * @returns Updated bigint.
+ * @throws On wrong argument types. {@link TypeError}
+ * @throws On wrong argument ranges or values. {@link RangeError}
  * @example
  * Sets single bit at position.
  *
@@ -702,7 +743,7 @@ export function bitGet(n: bigint, pos: number): bigint {
  */
 export function bitSet(n: bigint, pos: number, value: boolean): bigint {
   if (typeof n !== 'bigint') throw new TypeError('"n" expected bigint, got type=' + typeof n);
-  asafenumber(pos, 'pos');
+  anumber(pos, 'pos');
   abool(value, 'value');
   const mask = _1n << BigInt(pos);
   // Clearing needs AND-not here; OR with zero leaves an already-set bit untouched.
@@ -712,9 +753,10 @@ export function bitSet(n: bigint, pos: number, value: boolean): bigint {
 /**
  * Calculate mask for N bits. Not using ** operator with bigints because of old engines.
  * Same as BigInt(`0b${Array(i).fill('1').join('')}`)
- * @param n - Number of bits. Negative widths are currently passed through to raw bigint shift
- *   semantics and therefore produce `-1n`.
+ * @param n - Number of bits, a non-negative safe integer.
  * @returns Bitmask value.
+ * @throws On wrong argument types. {@link TypeError}
+ * @throws On wrong argument ranges or values. {@link RangeError}
  * @example
  * Calculate mask for N bits.
  *
@@ -723,7 +765,7 @@ export function bitSet(n: bigint, pos: number, value: boolean): bigint {
  * ```
  */
 export const bitMask = (n: number): bigint => {
-  asafenumber(n, 'n');
+  anumber(n, 'n');
   return (_1n << BigInt(n)) - _1n;
 };
 
@@ -844,16 +886,20 @@ export function validateObject(
   function checkField(fieldName: Item, expectedType: string, isOpt: boolean) {
     const label =
       title === 'object' ? `param "${String(fieldName)}"` : `"${title}.${String(fieldName)}"`;
-    // Config fields must be explicit own properties. Optional inherited values are rejected too
-    // because callers keep reading the same options object after validation.
-    const val = object[fieldName];
+    // Config fields must be explicit own properties: callers keep reading the same options object
+    // after validation (via `_getOwnOption`). Keys inherited from `Object.prototype` are treated as
+    // absent; keys inherited from other prototypes are rejected.
     // Runtime objects such as Field instances intentionally satisfy required method slots
     // via their shared prototype.
-    if (
-      !Object.hasOwn(object, fieldName) &&
-      (isOpt ? val !== undefined : expectedType !== 'function')
-    ) {
-      throw new TypeError(`${label} is invalid: expected own property`);
+    let val: any;
+    if (!isOpt && expectedType === 'function') {
+      val = object[fieldName];
+    } else {
+      try {
+        val = _getOwnOption(object, fieldName);
+      } catch {
+        throw new TypeError(`${label} is invalid: expected own property`);
+      }
     }
     if (isOpt && val === undefined) return;
     const current = typeof val;

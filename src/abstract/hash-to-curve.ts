@@ -10,11 +10,14 @@ import {
   aarray,
   abool,
   abytes,
+  anumber,
+  aobject,
   asafenumber,
   asciiToBytes,
   bytesToNumberBE,
   concatBytes,
   copyBytes,
+  _getOwnOption,
   isBytes,
   validateObject,
 } from '../utils.ts';
@@ -83,7 +86,7 @@ export type MapToCurve<T> = (scalar: bigint[]) => AffinePoint<T>;
 export type H2CDSTOpts = {
   /** Domain-separation tag override. */
   DST: AsciiOrBytes;
-  /** Accept an empty DST, which RFC 9380 forbids. For compatibility with blst. */
+  /** Set explicitly to true on the options object to accept an empty DST, which RFC 9380 forbids. */
   allowEmptyDST?: boolean;
 };
 /** Base hash-to-curve helpers shared by `hashToCurve` and `encodeToCurve`. */
@@ -165,7 +168,7 @@ function strxor(a: TArg<Uint8Array>, b: TArg<Uint8Array>): TRet<Uint8Array> {
 // If string is passed, we treat it as ASCII: other formats are likely a mistake.
 function normDST(DST: TArg<AsciiOrBytes>, allowEmptyDST: boolean): TRet<Uint8Array> {
   if (!isBytes(DST) && typeof DST !== 'string')
-    throw new Error('DST must be Uint8Array or ascii string');
+    throw new TypeError('DST must be Uint8Array or ascii string');
   const dst = typeof DST === 'string' ? asciiToBytes(DST) : DST;
   // RFC 9380 §3.1 requirement 2: tags "MUST have nonzero length".
   if (dst.length === 0 && !allowEmptyDST) throw new Error('DST must be non-empty');
@@ -184,6 +187,8 @@ function normDST(DST: TArg<AsciiOrBytes>, allowEmptyDST: boolean): TRet<Uint8Arr
  * @param allowEmptyDST - Accept an empty DST, which RFC 9380 forbids. For compatibility with blst.
  * @returns Uniform byte string.
  * @throws If the message, DST, hash, or output length is invalid. {@link Error}
+ * @throws On wrong argument types. {@link TypeError}
+ * @throws On wrong argument ranges or values. {@link RangeError}
  * @example
  * Expand one message into uniform bytes with the XMD construction.
  *
@@ -201,7 +206,7 @@ export function expand_message_xmd(
   allowEmptyDST: boolean = false
 ): TRet<Uint8Array> {
   abytes(msg);
-  asafenumber(lenInBytes);
+  anumber(lenInBytes, 'lenInBytes');
   abool(allowEmptyDST, 'allowEmptyDST');
   if (typeof H !== 'function') throw new Error('expand_message_xmd: expected hash function');
   asafenumber(H.outputLen, 'hash.outputLen');
@@ -211,7 +216,8 @@ export function expand_message_xmd(
   if (DST.length > 255) DST = H(concatBytes(asciiToBytes('H2C-OVERSIZE-DST-'), DST));
   const { outputLen: b_in_bytes, blockLen: r_in_bytes } = H;
   const ell = Math.ceil(lenInBytes / b_in_bytes);
-  if (lenInBytes > 65535 || ell > 255) throw new Error('expand_message_xmd: invalid lenInBytes');
+  if (lenInBytes > 65535 || ell > 255)
+    throw new RangeError('expand_message_xmd: invalid lenInBytes');
   const DST_prime = concatBytes(DST, i2osp(DST.length, 1));
   const Z_pad = new Uint8Array(r_in_bytes); // RFC 9380: Z_pad = I2OSP(0, s_in_bytes)
   const l_i_b_str = i2osp(lenInBytes, 2); // len_in_bytes_str
@@ -244,6 +250,8 @@ export function expand_message_xmd(
  * @param allowEmptyDST - Accept an empty DST, which RFC 9380 forbids. For compatibility with blst.
  * @returns Uniform byte string.
  * @throws If the message, DST, XOF, or output length is invalid. {@link Error}
+ * @throws On wrong argument types. {@link TypeError}
+ * @throws On wrong argument ranges or values. {@link RangeError}
  * @example
  * Expand one message into uniform bytes with the XOF construction.
  *
@@ -268,15 +276,13 @@ export function expand_message_xof(
   allowEmptyDST: boolean = false
 ): TRet<Uint8Array> {
   abytes(msg);
-  asafenumber(lenInBytes);
-  asafenumber(k, 'k');
+  anumber(lenInBytes, 'lenInBytes');
+  anumber(k, 'k');
   abool(allowEmptyDST, 'allowEmptyDST');
-  if (k < 0) throw new Error('expand_message_xof: invalid k');
   if (typeof H !== 'function') throw new Error('expand_message_xof: expected XOF function');
   if (typeof H.create !== 'function') throw new Error('expand_message_xof: expected XOF create');
   DST = normDST(DST, allowEmptyDST);
-  if (lenInBytes < 0 || lenInBytes > 65535)
-    throw new Error('expand_message_xof: invalid lenInBytes');
+  if (lenInBytes > 65535) throw new RangeError('expand_message_xof: invalid lenInBytes');
   // https://www.rfc-editor.org/rfc/rfc9380#section-5.3.3
   // RFC 9380 §5.3.3: DST = H("H2C-OVERSIZE-DST-" || a_very_long_DST, ceil(2 * k / 8)).
   if (DST.length > 255) {
@@ -305,6 +311,8 @@ export function expand_message_xof(
  * @param options - RFC 9380 options. See {@link H2COpts}. `m` must be `>= 1`.
  * @returns `[u_0, ..., u_(count - 1)]`, a list of field elements.
  * @throws If the expander choice or RFC 9380 options are invalid. {@link Error}
+ * @throws On wrong argument types. {@link TypeError}
+ * @throws On wrong argument ranges or values. {@link RangeError}
  * @example
  * Hash one message into field elements before mapping it onto a curve.
  *
@@ -336,19 +344,25 @@ export function hash_to_field(
     },
     { allowEmptyDST: 'boolean' }
   );
-  const { p, k, m, hash, expand, DST, allowEmptyDST } = options;
+  const o = options as H2COpts;
+  const p = _getOwnOption(o, 'p');
+  const k = _getOwnOption(o, 'k');
+  const m = _getOwnOption(o, 'm');
+  const hash = _getOwnOption(o, 'hash');
+  const expand = _getOwnOption(o, 'expand');
+  const DST = _getOwnOption(o, 'DST');
+  const allowEmptyDST = _getOwnOption(o, 'allowEmptyDST');
   asafenumber(hash.outputLen, 'valid hash');
   abytes(msg);
-  asafenumber(count);
-  asafenumber(m, 'm');
-  asafenumber(k, 'k');
+  anumber(count, 'count');
+  anumber(m, 'm');
+  anumber(k, 'k');
   // RFC 9380 §5.2 defines hash_to_field over a list of one or more field elements and an integer
   // extension degree `m >= 1`; rejecting here avoids degenerate `[]` / `[[]]` helper outputs.
   // The RFC also treats `p` as a finite-field characteristic; bad values degenerate log2/mod.
   if (p <= BigInt(1)) throw new Error('hash_to_field: expected valid field characteristic');
-  if (count < 1) throw new Error('hash_to_field: expected count >= 1');
-  if (m < 1) throw new Error('hash_to_field: expected m >= 1');
-  if (k < 0) throw new Error('hash_to_field: invalid k');
+  if (count < 1) throw new RangeError('hash_to_field: expected count >= 1');
+  if (m < 1) throw new RangeError('hash_to_field: expected m >= 1');
   const log2p = p.toString(2).length;
   const L = Math.ceil((log2p + k) / 8); // section 5.1 of ietf draft link above
   const len_in_bytes = count * m * L;
@@ -427,6 +441,28 @@ export function isogenyMap<T, F extends IField<T>>(field: F, map: XYRatio<T>): X
 // by mutating a shared Uint8Array in place.
 export const _DST_scalar = 'HashToScalar-' as const;
 
+/** Resolves the domain tag from a per-call options object without copying it. @internal */
+export function _getDST(
+  fallback: TArg<AsciiOrBytes>,
+  options?: TArg<H2CDSTOpts>
+): TArg<AsciiOrBytes> {
+  if (options === undefined) return fallback;
+  aobject(options, 'options');
+  const dst = _getOwnOption(options, 'DST');
+  return dst === undefined ? fallback : dst;
+}
+
+/**
+ * Read the empty-DST opt-in before a wrapper copies or forwards it.
+ * @param options - Original per-call options.
+ * @returns The caller's flag, or `undefined` to use the suite default.
+ * @throws If the flag is inherited. {@link TypeError}
+ * @internal
+ */
+export function _getAllowEmptyDST(options?: TArg<H2CDSTOpts>): boolean | undefined {
+  return options === undefined ? undefined : _getOwnOption(options, 'allowEmptyDST');
+}
+
 /**
  * Creates hash-to-curve methods from EC Point and mapToCurve function. See {@link H2CHasher}.
  * @param Point - Point constructor.
@@ -464,28 +500,26 @@ export function createHasher<PC extends PC_ANY>(
   // `Point` is intentionally not shape-validated eagerly here: point constructors vary across
   // curve families, so this helper only checks the hooks it can validate cheaply. Misconfigured
   // suites fail later when hashing first touches Point.fromAffine / Point.ZERO / clearCofactor().
+  const copyDST = <T>(dst: T): T => (isBytes(dst) ? (copyBytes(dst) as T) : dst);
   const snapshot = (src: TArg<H2COpts & { encodeDST?: AsciiOrBytes }>): TRet<H2CDefaults> =>
     Object.freeze({
       ...src,
-      DST: isBytes(src.DST) ? copyBytes(src.DST) : src.DST,
-      ...(src.encodeDST === undefined
+      DST: copyDST(_getOwnOption(src, 'DST')),
+      ...(_getOwnOption(src, 'encodeDST') === undefined
         ? {}
-        : { encodeDST: isBytes(src.encodeDST) ? copyBytes(src.encodeDST) : src.encodeDST }),
+        : { encodeDST: copyDST(_getOwnOption(src, 'encodeDST')) }),
     }) as TRet<H2CDefaults>;
   // Keep one private defaults snapshot for actual hashing and expose fresh
   // detached snapshots via the public getter.
   // Otherwise a caller could mutate `hasher.defaults.DST` in place and poison
   // the singleton hasher for every other consumer in the same process.
   const safeDefaults = snapshot(defaults);
-  // Per-call options are H2CDSTOpts: only DST may be overridden. Copying just that key keeps
-  // off-type option objects from silently replacing suite parameters (p/m/k/hash/expand) at
-  // runtime — same pinning hashToScalar always did for p/m.
-  // allowEmptyDST is copied the same way.
-  const dstOverride = (options?: TArg<H2CDSTOpts>) => {
-    if (!options) return undefined;
-    const { DST, allowEmptyDST } = options;
+  // Copy only DST and its opt-in so per-call options cannot replace suite parameters.
+  const dstOverride = (fallback: TArg<AsciiOrBytes>, options?: TArg<H2CDSTOpts>) => {
+    const DST = _getDST(fallback, options);
+    const allowEmptyDST = _getAllowEmptyDST(options);
     return {
-      ...(DST !== undefined && { DST }),
+      DST,
       ...(allowEmptyDST !== undefined && { allowEmptyDST }),
     };
   };
@@ -508,15 +542,18 @@ export function createHasher<PC extends PC_ANY>(
     Point,
 
     hashToCurve(msg: TArg<Uint8Array>, options?: TArg<H2CDSTOpts>): PC_P<PC> {
-      const opts = Object.assign({}, safeDefaults, dstOverride(options));
+      const opts = { ...safeDefaults, ...dstOverride(safeDefaults.DST, options) };
       const u = hash_to_field(msg, 2, opts);
       const u0 = map(u[0]);
       const u1 = map(u[1]);
       return clear(u0.add(u1) as PC_P<PC>);
     },
     encodeToCurve(msg: TArg<Uint8Array>, options?: TArg<H2CDSTOpts>): PC_P<PC> {
-      const optsDst = safeDefaults.encodeDST === undefined ? {} : { DST: safeDefaults.encodeDST };
-      const opts = Object.assign({}, safeDefaults, optsDst, dstOverride(options));
+      const encodeDST = _getOwnOption(safeDefaults, 'encodeDST');
+      const opts = {
+        ...safeDefaults,
+        ...dstOverride(encodeDST === undefined ? safeDefaults.DST : encodeDST, options),
+      };
       const u = hash_to_field(msg, 1, opts);
       const u0 = map(u[0]);
       return clear(u0);
@@ -524,14 +561,14 @@ export function createHasher<PC extends PC_ANY>(
     /** See {@link H2CHasher} */
     mapToCurve(scalars: bigint | bigint[]): PC_P<PC> {
       // Curves with m=1 accept only single scalar
-      if (safeDefaults.m === 1) {
+      const m = safeDefaults.m;
+      if (m === 1) {
         if (typeof scalars !== 'bigint') throw new Error('expected bigint (m=1)');
         return clear(map([scalars]));
       }
       if (!Array.isArray(scalars)) throw new Error('expected array of bigints');
       // RFC 9380 represents one GF(p^m) element as exactly m base-field scalars.
-      if (scalars.length !== safeDefaults.m)
-        throw new Error(`expected array of ${safeDefaults.m} bigints`);
+      if (scalars.length !== m) throw new Error(`expected array of ${m} bigints`);
       for (const i of scalars)
         if (typeof i !== 'bigint') throw new Error('expected array of bigints');
       return clear(map(scalars));
@@ -543,10 +580,7 @@ export function createHasher<PC extends PC_ANY>(
     hashToScalar(msg: TArg<Uint8Array>, options?: TArg<H2CDSTOpts>): bigint {
       // @ts-ignore
       const N = Point.Fn.ORDER;
-      const opts = Object.assign({}, safeDefaults, { DST: _DST_scalar }, dstOverride(options), {
-        p: N,
-        m: 1,
-      });
+      const opts = { ...safeDefaults, ...dstOverride(_DST_scalar, options), p: N, m: 1 };
       return hash_to_field(msg, 1, opts)[0][0];
     },
   });
@@ -682,7 +716,9 @@ export function mapToCurveSimpleSWU<T>(
 ): (u: T) => { x: T; y: T } {
   const F = validateField(Fp as IField<T>) as IField<T>;
   validateObject(opts as any, {}, {}, 'opts');
-  const { A, B, Z } = opts;
+  const A = _getOwnOption(opts, 'A');
+  const B = _getOwnOption(opts, 'B');
+  const Z = _getOwnOption(opts, 'Z');
   if (!F.isValidNot0(A) || !F.isValidNot0(B) || !F.isValid(Z))
     throw new Error('mapToCurveSimpleSWU: invalid opts');
   // RFC 9380 §6.6.2 and Appendix H.2 require:
@@ -696,6 +732,11 @@ export function mapToCurveSimpleSWU<T>(
   // both prime and extension fields.
   if (F.eql(Z, F.neg(F.ONE)) || FpIsSquare(F, Z))
     throw new Error('mapToCurveSimpleSWU: invalid opts');
+  // Optional constant-time inverse provided by extension fields (Fp2._invCT); a field method, not
+  // a user option, so it is read from the field object's prototype chain as usual.
+  const invCT = (F as { _invCT?: (x: T) => T })._invCT;
+  if (invCT !== undefined && typeof invCT !== 'function')
+    throw new TypeError('mapToCurveSimpleSWU: invalid field _invCT');
   // RFC 9380 Appendix H.2 criterion 4: g(B / (Z * A)) is square in F.
   // x = B / (Z * A)
   const x = F.mul(B, F.inv(F.mul(Z, A)));
@@ -733,8 +774,11 @@ export function mapToCurveSimpleSWU<T>(
     y = F.cmov(y, value, isValid); // 22.   y = CMOV(y, y1, is_gx1_square)
     const e1 = F.isOdd!(u) === F.isOdd!(y); // 23.  e1 = sgn0(u) == sgn0(y)
     y = F.cmov(F.neg(y), y, e1); // 24.   y = CMOV(-y, y, e1)
-    const tv4_inv = FpInvertBatch(F, [tv4], true)[0];
-    x = F.mul(x, tv4_inv); // 25.   x = x / tv4
+    // RFC 9380 inv0 uses a public exponent. tv4 can depend on a secret OPRF input, so invert in
+    // constant time: extension fields that provide a cheaper constant-time inverse (Fp2 via its
+    // norm) use it; prime fields raise to p - 2.
+    const tv4Inv = invCT ? invCT.call(F, tv4) : F.pow(tv4, F.ORDER - _2n);
+    x = F.mul(x, tv4Inv); // 25.   x = x / tv4
     return { x, y };
   };
 }

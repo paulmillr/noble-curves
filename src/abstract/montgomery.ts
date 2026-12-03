@@ -12,6 +12,7 @@ import {
   copyBytes,
   numberToBytesLE,
   randomBytes,
+  _getOwnOption,
   validateObject,
   type CryptoKeys,
   type TArg,
@@ -203,7 +204,18 @@ function validateOpts(curve: TArg<MontgomeryOpts>) {
       scalarMultBase: 'function',
     }
   );
-  return Object.freeze({ ...curve } as const);
+  const c = curve as MontgomeryOpts;
+  // Snapshot validated fields; optional hooks are read as own properties so Object.prototype
+  // pollution is never consumed.
+  return Object.freeze({
+    ...c,
+    P: c.P,
+    type: c.type,
+    adjustScalarBytes: c.adjustScalarBytes,
+    powPminus2: c.powPminus2,
+    randomBytes: _getOwnOption(c, 'randomBytes'),
+    scalarMultBase: _getOwnOption(c, 'scalarMultBase'),
+  } as const);
 }
 
 /**
@@ -353,7 +365,9 @@ export function montgomery(curveDef: TArg<MontgomeryOpts>): TRet<MontgomeryECDH>
     aInRange('u', u, _0n, P);
     aInRange('scalar', scalar, minScalar, maxScalar);
     const k = scalar;
-    const x_1 = u;
+    // Use a full-width representative so the z_3 product needs reduction for every
+    // nonzero factor, even when the peer sends a small u. Keep x_3 reduced for cswap().
+    const x_1 = P + u;
     let x_2 = _1n;
     let z_2 = _0n;
     let x_3 = u;

@@ -14,6 +14,7 @@ import {
   bytesToNumberLE,
   concatBytes,
   copyBytes,
+  _getOwnOption,
   hexToBytes,
   isBytes,
   notImplemented,
@@ -113,7 +114,7 @@ export type EdwardsOpts = Readonly<{
  * * uvRatio: helper function for decompression, calculating √(u/v)
  */
 export type EdwardsExtraOpts = Partial<{
-  /** Optional base-field override. */
+  /** Optional little-endian base field with a spare top bit for the sign of x. */
   Fp: IField<bigint>;
   /** Optional scalar-field override. */
   Fn: IField<bigint>;
@@ -298,9 +299,14 @@ export function edwards(
   params: TArg<EdwardsOpts>,
   extraOpts: TArg<EdwardsExtraOpts> = {}
 ): EdwardsPointCons {
-  validateObject(extraOpts as any, {}, {}, 'extraOpts');
+  validateObject(extraOpts as any, {}, { FpFnLE: 'boolean' }, 'extraOpts');
   const opts = extraOpts as EdwardsExtraOpts;
-  const validated = createCurveFields('edwards', params as EdwardsOpts, opts, opts.FpFnLE);
+  const validated = createCurveFields(
+    'edwards',
+    params as EdwardsOpts,
+    opts,
+    _getOwnOption(opts, 'FpFnLE')
+  );
   const { Fp, Fn } = validated;
   let CURVE = validated.CURVE as EdwardsOpts;
   const { h: cofactor } = CURVE;
@@ -314,10 +320,14 @@ export function edwards(
   if (FpLegendre(Fp, CURVE.d) !== -1)
     throw new Error('edwards: CURVE.d must be a non-square in Fp for complete addition formulas');
   validateObject(opts, {}, { uvRatio: 'function', randomBytes: 'function' });
-  const randomBytes = opts.randomBytes === undefined ? wcRandomBytes : opts.randomBytes;
+  const randomBytes = _getOwnOption(opts, 'randomBytes') ?? wcRandomBytes;
+  const uvRatioOpt = _getOwnOption(opts, 'uvRatio');
 
-  // Coordinate and ZIP-215 bounds follow the base-field byte container, not scalar bytes.
+  // The ZIP-215 bound follows the base-field byte container.
   const MASK = _2n << (BigInt(Fp.BYTES * 8) - _1n);
+  if (!Fp.isLE) throw new RangeError('edwards: Fp must be little-endian');
+  if (Fp.ORDER >= MASK >> _1n)
+    throw new RangeError('edwards: Fp needs a spare top bit for the sign of x, use wider Fp');
 
   function isOdd(n: bigint): boolean {
     if (!Fp.isOdd) throw new Error('Field does not have .isOdd()');
@@ -326,7 +336,7 @@ export function edwards(
 
   // sqrt(u/v)
   const uvRatio =
-    opts.uvRatio === undefined
+    uvRatioOpt === undefined
       ? (u: bigint, v: bigint) => {
           try {
             return { isValid: true, value: Fp.sqrt(Fp.div(u, v)) };
@@ -334,7 +344,7 @@ export function edwards(
             return { isValid: false, value: _0n };
           }
         }
-      : opts.uvRatio;
+      : uvRatioOpt;
 
   // Validate whether the passed curve params are valid.
   // equation ax² + y² = 1 + dx²y² should work for generator point.
@@ -349,13 +359,10 @@ export function edwards(
     : Fp.eql(CURVE.a, Fp.ONE) ? (x: bigint): bigint => x
     : (x: bigint): bigint => Fp.mul(CURVE.a, x); // prettier-ignore
 
-  /**
-   * Asserts coordinate is valid: 0 <= n < MASK.
-   * Coordinates >= Fp.ORDER are allowed for zip215.
-   */
+  /** Asserts coordinate is valid: 0 <= n < Fp.ORDER. */
   function acoord(title: string, n: bigint, banZero = false) {
     const min = banZero ? _1n : _0n;
-    aInRange('coordinate ' + title, n, min, MASK);
+    aInRange('coordinate ' + title, n, min, Fp.ORDER);
     return n;
   }
 
@@ -425,14 +432,14 @@ export function edwards(
       const u = Fp.sub(y2, Fp.ONE); // u = y² - 1
       const v = Fp.sub(Fp.mulN(d, y2), a); // v = d y² - a.
       let { isValid, value: x } = uvRatio(u, v); // √(u/v)
-      if (!isValid) throw new Error('bad point: invalid y coordinate');
+      if (!isValid) throw new RangeError('bad point: invalid y coordinate');
       const isXOdd = isOdd(x); // There are 2 square roots. Use x_0 bit to select proper
       const isLastByteOdd = (lastByte & 0x80) !== 0; // x_0, last bit
       if (!zip215 && Fp.is0(x) && isLastByteOdd)
         // if x=0 and x_0 = 1, fail
-        throw new Error('bad point: x=0 and x_0=1');
+        throw new RangeError('bad point: x=0 and x_0=1');
       if (isLastByteOdd !== isXOdd) x = Fp.neg(x); // if x_0 != x mod 2, set x = p-x
-      return Point.fromAffine({ x, y });
+      return Point.fromAffine({ x, y: zip215 ? Fp.create(y) : y });
     }
 
     static fromHex(hex: string, zip215 = false): Point {
@@ -447,6 +454,7 @@ export function edwards(
     }
 
     precompute(windowSize: number = 6, isLazy = true) {
+      abool(isLazy, 'isLazy');
       wnaf.setWindowSize(this, windowSize);
       if (!isLazy) this.multiply(_2n); // random number
       return this;
@@ -460,7 +468,7 @@ export function edwards(
       // Even though ZERO is algebraically valid and can roundtrip through encodings, higher-level
       // callers often reach it only through broken hash/scalar plumbing; rejecting it here avoids
       // silently treating that degenerate state as an ordinary public point.
-      if (p.is0()) throw new Error('bad point: ZERO'); // TODO: optimize, with vars below?
+      if (p.is0()) throw new RangeError('bad point: ZERO'); // TODO: optimize, with vars below?
       // Equation in affine coordinates: ax² + y² = 1 + dx²y²
       // Equation in projective coordinates (X/Z, Y/Z, Z):  (aX² + Y²)Z² = Z⁴ + dX²Y²
       const { X, Y, Z, T } = p;
@@ -471,11 +479,11 @@ export function edwards(
       const aX2 = Fp.mul(X2, a); // aX²
       const left = Fp.mul(Fp.add(aX2, Y2), Z2); // (aX² + Y²)Z²
       const right = Fp.add(Z4, Fp.mul(d, Fp.mul(X2, Y2))); // Z⁴ + dX²Y²
-      if (!Fp.eql(left, right)) throw new Error('bad point: equation left != right (1)');
+      if (!Fp.eql(left, right)) throw new RangeError('bad point: equation left != right (1)');
       // In Extended coordinates we also have T, which is x*y=T/Z: check X*Y == Z*T
       const XY = Fp.mul(X, Y);
       const ZT = Fp.mul(Z, T);
-      if (!Fp.eql(XY, ZT)) throw new Error('bad point: equation left != right (2)');
+      if (!Fp.eql(XY, ZT)) throw new RangeError('bad point: equation left != right (2)');
     }
 
     // Compare one point to another.
@@ -619,7 +627,6 @@ export function edwards(
 
     toBytes(): Uint8Array {
       const { x, y } = this.toAffine();
-      // Fp.toBytes() allows non-canonical encoding of y (>= p).
       const bytes = Fp.toBytes(y);
       // Each y has 2 valid points: (x, y), (x,-y).
       // When compressing, it's enough to store y and use the last byte to encode sign of x
@@ -720,6 +727,17 @@ export abstract class PrimeEdwardsPoint<T extends PrimeEdwardsPoint<T>> implemen
     // may choose Edwards representatives that differ by small torsion, so
     // checking `this.ep.isTorsionFree()` here would reject valid wrapper points.
     this.ep.assertValidity();
+    if (this.is0()) throw new RangeError('bad point: ZERO');
+    // The codec decodes to representatives in 2E. Equality with that representative
+    // confirms membership in the quotient group even if the Edwards points differ.
+    const Point = this.constructor as typeof PrimeEdwardsPoint;
+    let decoded: T;
+    try {
+      decoded = Point.fromBytes(this.toBytes());
+    } catch {
+      throw new RangeError('bad point: not in 2E subgroup');
+    }
+    if (!this.equals(decoded)) throw new RangeError('bad point: not in 2E subgroup');
   }
 
   /**
@@ -741,13 +759,13 @@ export abstract class PrimeEdwardsPoint<T extends PrimeEdwardsPoint<T>> implemen
   }
 
   isTorsionFree(): boolean {
-    // Abstract Ristretto/Decaf elements are already prime-order even when the
-    // hidden Edwards representative is not torsion-free.
+    // Valid Ristretto/Decaf elements have prime order even when their Edwards
+    // representatives carry torsion. assertValidity() checks membership.
     return true;
   }
 
   isSmallOrder(): boolean {
-    return false;
+    return this.is0();
   }
 
   add(other: T): T {
@@ -834,8 +852,9 @@ export function eddsa(
     }
   );
 
-  const { prehash } = opts;
+  const prehash = _getOwnOption(opts, 'prehash');
   const { BASE, Fp, Fn } = Point;
+  if (!Fn.isLE) throw new RangeError('eddsa: Fn must be little-endian');
   const outputLen = (hash as FHash & { outputLen?: number }).outputLen;
   const expectedLen = 2 * Fp.BYTES;
   // When hash metadata is available, reject incompatible EdDSA wrappers at construction time
@@ -846,21 +865,23 @@ export function eddsa(
       throw new Error(`hash.outputLen must be ${expectedLen}, got ${outputLen}`);
   }
 
-  const randomBytes = opts.randomBytes === undefined ? wcRandomBytes : opts.randomBytes;
-  const toMontgomery = opts.toMontgomery;
-  const toMontgomerySecret = opts.toMontgomerySecret;
+  const randomBytes = _getOwnOption(opts, 'randomBytes') ?? wcRandomBytes;
+  const toMontgomery = _getOwnOption(opts, 'toMontgomery');
+  const toMontgomerySecret = _getOwnOption(opts, 'toMontgomerySecret');
+  const adjustScalarBytesOpt = _getOwnOption(opts, 'adjustScalarBytes');
   const adjustScalarBytes =
-    opts.adjustScalarBytes === undefined
+    adjustScalarBytesOpt === undefined
       ? (bytes: TArg<Uint8Array>) => bytes as TRet<Uint8Array>
-      : opts.adjustScalarBytes;
+      : adjustScalarBytesOpt;
+  const domainOpt = _getOwnOption(opts, 'domain');
   const domain =
-    opts.domain === undefined
+    domainOpt === undefined
       ? (data: TArg<Uint8Array>, ctx: TArg<Uint8Array>, phflag: boolean) => {
           abool(phflag, 'phflag');
           if (ctx.length || phflag) throw new Error('Contexts/pre-hash are not supported');
           return data as TRet<Uint8Array>;
         }
-      : opts.domain; // NOOP
+      : domainOpt; // NOOP
 
   // Parse an EdDSA digest as a little-endian integer and reduce it modulo the scalar field order.
   function modN_LE(hash: TArg<Uint8Array>): bigint {
@@ -912,17 +933,19 @@ export function eddsa(
     options: TArg<{ context?: Uint8Array }> = {}
   ): TRet<Uint8Array> {
     validateObject(options as any, {}, {}, 'options');
-    // Snapshot once: nonce and challenge must use the same invocation-time message bytes.
+    // The nonce and challenge must use the same message and context bytes.
     msg = copyBytes(abytes(msg, undefined, 'message'));
+    let context = _getOwnOption(options, 'context');
+    if (context !== undefined) context = copyBytes(abytes(context, undefined, 'context'));
     if (prehash) msg = prehash(msg); // for ed25519ph etc.
     const { prefix, scalar, pointBytes } = getExtendedPublicKey(secretKey);
-    const r = hashDomainToScalar(options.context, prefix, msg); // r = dom2(F, C) || prefix || PH(M)
+    const r = hashDomainToScalar(context, prefix, msg); // r = dom2(F, C) || prefix || PH(M)
     // RFC 8032 5.1.6 allows r mod L = 0, and SUPERCOP ref10 accepts the resulting identity-point
     // signature.
     // We intentionally keep the safe multiply() rejection here so a miswired all-zero hash provider
     // fails loudly instead of silently producing a degenerate signature.
     const R = BASE.multiply(r).toBytes(); // R = rG
-    const k = hashDomainToScalar(options.context, R, pointBytes, msg); // R || A || PH(M)
+    const k = hashDomainToScalar(context, R, pointBytes, msg); // R || A || PH(M)
     const s = Fn.create(r + k * scalar); // S = (r + k * s) mod L
     if (!Fn.isValid(s)) throw new Error('sign failed: invalid s'); // 0 <= s < L
     const rs = concatBytes(R, Fn.toBytes(s));
@@ -932,7 +955,7 @@ export function eddsa(
   // Keep the shared helper strict by default: RFC 8032 / NIST-style wrappers should reject
   // non-canonical encodings unless they explicitly opt into ZIP-215's more permissive decode rules.
   const verifyOpts: TArg<{ context?: Uint8Array; zip215?: boolean }> = {
-    zip215: opts.zip215,
+    zip215: _getOwnOption(opts, 'zip215'),
   };
 
   /**
@@ -948,13 +971,23 @@ export function eddsa(
     // Validate before destructuring so explicit null follows the standard options error.
     validateObject(options);
     // Preserve the wrapper-selected default for `{}` / `{ zip215: undefined }`, not just omitted opts.
-    const { context } = options;
-    const zip215 = options.zip215 === undefined ? !!verifyOpts.zip215 : options.zip215;
+    const context = _getOwnOption(options, 'context');
+    const zip215Option = _getOwnOption(options, 'zip215');
+    const zip215 = zip215Option === undefined ? !!verifyOpts.zip215 : zip215Option;
     const len = lengths.signature;
-    sig = abytes(sig, len, 'signature');
+    // R and A must be decoded and hashed from the same byte snapshots.
+    sig = copyBytes(abytes(sig, len, 'signature'));
     msg = abytes(msg, undefined, 'message');
-    publicKey = abytes(publicKey, lengths.publicKey, 'publicKey');
+    publicKey = copyBytes(abytes(publicKey, lengths.publicKey, 'publicKey'));
     if (zip215 !== undefined) abool(zip215, 'zip215');
+    // Context is caller input: validate it (type, and the curve's domain rules such as Ed25519ctx's
+    // non-empty / <= 255 bytes) before decoding, so misuse throws even when sig / publicKey are
+    // undecodable or small-order and verify would otherwise return false without reaching it.
+    domain(
+      Uint8Array.of(),
+      context === undefined ? Uint8Array.of() : abytes(context, undefined, 'context'),
+      !!prehash
+    );
     if (prehash) msg = prehash(msg); // for ed25519ph, etc
 
     const mid = len / 2;
@@ -1005,6 +1038,8 @@ export function eddsa(
   }
 
   function isValidPublicKey(key: TArg<Uint8Array>, zip215?: boolean): boolean {
+    // Misuse throws; only keys that fail validation return false.
+    if (zip215 !== undefined) abool(zip215, 'zip215');
     try {
       // Preserve the wrapper-selected default for omitted / `undefined` ZIP-215 flags here too.
       return !!Point.fromBytes(key, zip215 === undefined ? verifyOpts.zip215 : zip215);

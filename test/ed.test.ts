@@ -1,10 +1,10 @@
 import { sha512 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { describe, it } from '@paulmillr/jsbt/test.js';
-import { deepStrictEqual as eql } from 'node:assert';
+import { deepStrictEqual as eql, throws } from 'node:assert';
 import { eddsa } from '../src/abstract/edwards.ts';
-import { ed25519, ed25519ctx, ed25519ph, x25519 } from '../src/ed25519.ts';
-import { ed448, x448 } from '../src/ed448.ts';
+import { ed25519, ed25519ctx, ed25519ph, ristretto255, x25519 } from '../src/ed25519.ts';
+import { ed448, ed448ph, x448 } from '../src/ed448.ts';
 import { numberToBytesLE } from '../src/utils.ts';
 import { deepHexToBytes, jsonGZ } from './utils.ts';
 
@@ -80,6 +80,40 @@ describe('RFC8032', () => {
       eql(v.fn.verify(v.signature, v.message, v.publicKey, { context }), true, `${i}: verify`);
     }
   });
+  it('sign reads the context once', () => {
+    const { message, secretKey, context, signature } = VECTORS_RFC8032[0];
+    let reads = 0;
+    const options = {
+      get context() {
+        reads++;
+        return context;
+      },
+    };
+    eql(ed25519ctx.sign(message, secretKey, options), signature);
+    eql(reads, 1);
+  });
+  it('signature options must be own properties', () => {
+    const { message, secretKey, publicKey, context, signature } = VECTORS_RFC8032[0];
+    throws(() => ed25519ctx.sign(message, secretKey, Object.create({ context })), TypeError);
+    throws(
+      () => ed25519ctx.verify(signature, message, publicKey, Object.create({ context })),
+      TypeError
+    );
+    const options = Object.assign(Object.create({ zip215: true }), { context });
+    throws(() => ed25519ctx.verify(signature, message, publicKey, options), TypeError);
+  });
+  it('Ed25519ctx requires a context and Ed25519ph accepts the empty context', () => {
+    const { message, secretKey, publicKey, signature } = VECTORS_RFC8032[0];
+    for (const options of [{}, { context: new Uint8Array() }]) {
+      throws(() => ed25519ctx.sign(message, secretKey, options), RangeError);
+      throws(
+        () => ed25519ctx.verify(signature, message, publicKey, options),
+        /context must not be empty/
+      );
+    }
+    const phSig = ed25519ph.sign(message, secretKey);
+    eql(ed25519ph.verify(phSig, message, publicKey, { context: new Uint8Array() }), true);
+  });
   it('sign snapshots Buffer messages before nonce and challenge hashing', () => {
     if (typeof Buffer === 'undefined') return;
     const stateA = Buffer.alloc(32, 0x41);
@@ -109,6 +143,80 @@ describe('RFC8032', () => {
     eql(ed25519.verify(signature, stateA, publicKey), true, 'bound to invocation-time state');
     eql(ed25519.verify(signature, stateB, publicKey), false, 'not bound to mutated state');
   });
+});
+
+it('EdDSA verify throws on misuse and returns false on undecodable inputs', () => {
+  const msg = Uint8Array.of(1, 2, 3);
+  const ctx = { context: Uint8Array.of(7) };
+  const cases = [
+    [ed25519, {}],
+    [ed25519ctx, ctx],
+    [ed25519ph, {}],
+    [ed448, {}],
+    [ed448, ctx],
+    [ed448ph, ctx],
+  ] as const;
+  for (const [C, opts] of cases) {
+    const sk = C.utils.randomSecretKey();
+    const pk = C.getPublicKey(sk);
+    const sig = C.sign(msg, sk, opts);
+    const { signature: sigLen, publicKey: pkLen } = C.lengths;
+    eql(C.verify(sig, msg, pk, opts), true);
+    // Misuse: null / non-object options, null or wrong-type option values, wrong types and lengths.
+    throws(() => C.sign(msg, sk, null as any), TypeError);
+    throws(() => C.verify(sig, msg, pk, null as any), TypeError);
+    throws(() => C.verify(sig, msg, pk, 'x' as any), TypeError);
+    for (const bad of [null, 1, 'true']) {
+      throws(() => C.verify(sig, msg, pk, { ...opts, zip215: bad as any }), TypeError);
+      throws(() => C.utils.isValidPublicKey(pk, bad as any), TypeError);
+      throws(() => C.Point.fromBytes(pk, bad as any), TypeError);
+      throws(() => C.Point.BASE.precompute(4, bad as any), TypeError);
+    }
+    throws(() => C.sign(msg, sk, { context: null as any }), TypeError);
+    throws(() => C.verify(sig, msg, pk, { context: null as any }), TypeError);
+    throws(() => C.verify(sig, msg, pk, { context: 'x' as any }), TypeError);
+    throws(() => C.verify(sig.subarray(1), msg, pk, opts), RangeError);
+    throws(() => C.verify(sig, msg, pk.subarray(1), opts), RangeError);
+    throws(() => C.verify(sig, 'msg' as any, pk, opts), TypeError);
+    if (C !== ed25519) {
+      throws(() => C.verify(sig, msg, pk, { context: new Uint8Array(256) }), RangeError);
+    }
+    // Context misuse throws even when the signature does not decode.
+    const badSig = new Uint8Array(sigLen).fill(0xff);
+    throws(() => C.verify(badSig, msg, pk, { context: 'x' as any }), TypeError);
+    if (C !== ed25519)
+      throws(() => C.verify(badSig, msg, pk, { context: new Uint8Array(256) }), RangeError);
+    // Correctly sized but undecodable signatures / keys are just invalid.
+    eql(C.verify(new Uint8Array(sigLen).fill(0xff), msg, pk, opts), false);
+    eql(C.verify(sig, msg, new Uint8Array(pkLen).fill(0xff), opts), false);
+    eql(C.utils.isValidPublicKey(new Uint8Array(pkLen + 1)), false);
+  }
+  // Deliberate exception: Ed25519ctx without a context is misuse, even inside verify().
+  const sk = ed25519ctx.utils.randomSecretKey();
+  const pk = ed25519ctx.getPublicKey(sk);
+  const sig = ed25519ctx.sign(msg, sk, ctx);
+  throws(() => ed25519ctx.verify(sig, msg, pk), RangeError);
+  // ...also when the signature is undecodable or the public key is small-order (identity).
+  throws(() => ed25519ctx.verify(new Uint8Array(64).fill(0xff), msg, pk), RangeError);
+  const identity = Uint8Array.of(1, ...new Uint8Array(31));
+  throws(() => ed25519ctx.verify(sig, msg, identity), RangeError);
+  throws(() => ed25519ctx.verify(sig, msg, identity, { context: new Uint8Array() }), RangeError);
+  eql(ed25519ctx.verify(sig, msg, identity, ctx), false);
+});
+
+it('Edwards invalid points throw RangeError', () => {
+  throws(() => ed25519.Point.ZERO.assertValidity(), RangeError);
+  throws(() => ed448.Point.ZERO.assertValidity(), RangeError);
+  throws(() => ristretto255.Point.ZERO.assertValidity(), RangeError);
+  // y = 2 is not on edwards25519.
+  throws(() => ed25519.Point.fromBytes(Uint8Array.of(2, ...new Uint8Array(31))), RangeError);
+});
+
+it('Edwards projective coordinates must be field elements', () => {
+  for (const { Point } of [ed25519, ed448]) {
+    const { X, Y, T } = Point.BASE;
+    throws(() => new Point(X, Y, Point.Fp.ORDER, T), /coordinate/);
+  }
 });
 
 // x25519

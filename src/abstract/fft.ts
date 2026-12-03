@@ -3,7 +3,7 @@
  * API may change at any time. The code has not been audited. Feature requests are welcome.
  * @module
  */
-import { aarray, validateObject, type TArg } from '../utils.ts';
+import { _getOwnOption, aarray, abool, anumber, validateObject, type TArg } from '../utils.ts';
 import { validateField, type IField } from './modular.ts';
 
 /** Array-like coefficient storage that can be mutated in place. */
@@ -61,7 +61,8 @@ export function isPowerOfTwo(x: number): boolean {
 /**
  * @param n - Input value.
  * @returns Next power of two within the u32/array-length domain.
- * @throws If `n` is not a valid unsigned 32-bit integer. {@link Error}
+ * @throws If `n` is not a number. {@link TypeError}
+ * @throws If `n` is not a valid unsigned 32-bit integer or the result overflows. {@link RangeError}
  * @example
  * Round an integer up to the FFT size it needs.
  *
@@ -74,7 +75,7 @@ export function nextPowerOfTwo(n: number): number {
   if (n <= 1) return 1;
   // FFT sizes here are used as JS array lengths, so `2^32` is not a meaningful result:
   // keep the fast u32 bit-twiddling path and fail explicitly instead of wrapping to 1.
-  if (n > 0x8000_0000) throw new Error('nextPowerOfTwo overflow: result does not fit u32');
+  if (n > 0x8000_0000) throw new RangeError('nextPowerOfTwo overflow: result does not fit u32');
   return (1 << (log2(n - 1) + 1)) >>> 0;
 }
 
@@ -82,7 +83,8 @@ export function nextPowerOfTwo(n: number): number {
  * @param n - Value to reverse.
  * @param bits - Number of bits to use.
  * @returns Bit-reversed integer.
- * @throws If `n` is not a valid unsigned 32-bit integer. {@link Error}
+ * @throws If `n` or `bits` is not a number. {@link TypeError}
+ * @throws If `n` is not a u32 integer or `bits` is outside 0..32. {@link RangeError}
  * @example
  * Reverse the low `bits` bits of one index.
  *
@@ -95,7 +97,7 @@ export function reverseBits(n: number, bits: number): number {
   if (typeof bits !== 'number')
     throw new TypeError('"bits" expected number, got type=' + typeof bits);
   if (!Number.isSafeInteger(bits) || bits < 0 || bits > 32)
-    throw new Error(`expected integer 0 <= bits <= 32, got ${bits}`);
+    throw new RangeError(`expected integer 0 <= bits <= 32, got ${bits}`);
   let reversed = 0;
   for (let i = 0; i < bits; i++, n >>>= 1) reversed = (reversed << 1) | (n & 1);
   // JS bitwise ops are signed i32; cast back so 32-bit reversals stay in the unsigned u32 domain.
@@ -426,7 +428,11 @@ export const FFTCore = <T, R>(F: FFTOpts<T, R>, coreOpts: FFTCoreOpts<R>): FFTCo
     { invertButterflies: 'boolean', skipStages: 'number', brp: 'boolean' },
     'coreOpts'
   );
-  const { N, roots, dit, invertButterflies = false, skipStages = 0, brp = true } = coreOpts;
+  const { N, roots, dit } = coreOpts;
+  // Optional flags are read as own properties: Object.prototype pollution is ignored.
+  const invertButterflies = _getOwnOption(coreOpts, 'invertButterflies') ?? false;
+  const skipStages = _getOwnOption(coreOpts, 'skipStages') ?? 0;
+  const brp = _getOwnOption(coreOpts, 'brp') ?? true;
   checkU32(N, 'coreOpts.N');
   const bits = log2(N);
   if (!isPowerOfTwo(N)) throw new Error('FFT: Polynomial size should be power of two');
@@ -516,6 +522,13 @@ export type FFTMethods<T> = {
  * ```
  */
 export function FFT<T>(roots: RootsOfUnity, opts: FFTOpts<T, bigint>): FFTMethods<T> {
+  // Field instances provide these methods through their prototype.
+  validateObject(
+    opts as unknown as Record<string, any>,
+    { add: 'function', sub: 'function', mul: 'function', inv: 'function' },
+    {},
+    'opts'
+  );
   // Loops are cached per (size, direction, brp flags): FFTCore construction validates options
   // and allocates closures, which costs more than a small transform itself. The cached loop
   // closes over the root table active at first use; `roots.clear()` rebuilds value-identical
@@ -545,6 +558,8 @@ export function FFT<T>(roots: RootsOfUnity, opts: FFTOpts<T, bigint>): FFTMethod
     (bits << 3) | (isInverse ? 4 : 0) | (brpInput ? 2 : 0) | (brpOutput ? 1 : 0);
   return {
     direct<P extends Polynomial<T>>(values: P, brpInput = false, brpOutput = false): P {
+      abool(brpInput, 'brpInput');
+      abool(brpOutput, 'brpOutput');
       const N = values.length;
       if (!isPowerOfTwo(N)) throw new Error('FFT: Polynomial size should be power of two');
       const bits = log2(N);
@@ -552,6 +567,8 @@ export function FFT<T>(roots: RootsOfUnity, opts: FFTOpts<T, bigint>): FFTMethod
       return getLoop(N, roots.roots(bits), key)<P>(values.slice());
     },
     inverse<P extends Polynomial<T>>(values: P, brpInput = false, brpOutput = false): P {
+      abool(brpInput, 'brpInput');
+      abool(brpOutput, 'brpOutput');
       const N = values.length;
       if (!isPowerOfTwo(N)) throw new Error('FFT: Polynomial size should be power of two');
       const bits = log2(N);
@@ -762,6 +779,7 @@ export function poly<T, P extends PolyStorage<T>>(
     return L;
   };
   function findOmegaIndex(x: T, n: number, brp = false, weights?: P): number {
+    abool(brp, 'brp');
     if (!isPowerOfTwo(n)) throw new Error('poly.lagrange: expected power of two length, got ' + n);
     // Explicit weights define the interpolation domain, including the Kronecker-δ shortcut.
     const omega = weights || (brp ? roots.brp(log2(n)) : roots.roots(log2(n)));
@@ -775,6 +793,7 @@ export function poly<T, P extends PolyStorage<T>>(
     length,
     extend: (a: P, len: number): P => {
       checkLength(a);
+      anumber(len, 'len');
       const out = _create(len, F.ZERO);
       // Plain arrays grow when writing past `out.length`, so cap the copy explicitly to keep
       // `extend()` consistent with typed arrays and with its documented truncate behavior.
@@ -862,6 +881,7 @@ export function poly<T, P extends PolyStorage<T>>(
     },
     monomial: {
       basis: (x: T, n: number): P => {
+        anumber(n, 'n');
         const out = _create(n);
         let pow = F.ONE;
         for (let i = 0; i < n; i++) {
@@ -880,6 +900,7 @@ export function poly<T, P extends PolyStorage<T>>(
     },
     lagrange: {
       basis: (x: T, n: number, brp = false, weights?: P): P => {
+        abool(brp, 'brp');
         if (!isPowerOfTwo(n))
           throw new Error('poly.lagrange: expected power of two length, got ' + n);
         const bits = log2(n);

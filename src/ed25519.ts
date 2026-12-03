@@ -22,6 +22,8 @@ import {
 import { createFROST, type FROST } from './abstract/frost.ts';
 import {
   _DST_scalar,
+  _getAllowEmptyDST,
+  _getDST,
   createHasher,
   expand_message_xmd,
   type H2CDSTOpts,
@@ -150,7 +152,8 @@ function ed25519_domain(
   ctx: TArg<Uint8Array>,
   phflag: boolean
 ): TRet<Uint8Array> {
-  if (ctx.length > 255) throw new Error('Context is too big');
+  if (ctx.length > 255) throw new RangeError('Context is too big');
+  if (!phflag && ctx.length === 0) throw new RangeError('Ed25519ctx context must not be empty');
   return concatBytes(
     asciiToBytes('SigEd25519 no Ed25519 collisions'),
     new Uint8Array([phflag ? 1 : 0, ctx.length]),
@@ -192,6 +195,7 @@ function ed(opts: TArg<EdDSAOpts>) {
 export const ed25519: EdDSA = /* @__PURE__ */ ed({});
 /**
  * Context version of ed25519 (ctx for domain separation). See {@link ed25519}
+ * Signing and verification require a non-empty context.
  * Seeded `keygen(seed)` / `utils.randomSecretKey(seed)` reuse the provided
  * 32-byte seed buffer instead of copying it.
  * @example
@@ -239,7 +243,7 @@ export const ed25519_FROST: TRet<FROST> = /* @__PURE__ */ (() =>
     Point: ed25519_Point,
     validatePoint: (p) => {
       p.assertValidity();
-      if (!p.isTorsionFree()) throw new Error('bad point: not torsion-free');
+      if (!p.isTorsionFree()) throw new RangeError('bad point: not torsion-free');
     },
     hash: sha512,
     // RFC 9591 keeps H2 undecorated here for RFC 8032 compatibility. In createFROST(),
@@ -633,8 +637,8 @@ export const ristretto255_hasher: H2CHasherBase<typeof _RistrettoPoint> =
     hashToCurve(msg: TArg<Uint8Array>, options?: TArg<H2CDSTOpts>): _RistrettoPoint {
       // == 'hash_to_ristretto255'
       // Preserve explicit empty/invalid DST overrides so expand_message_xmd() can reject them.
-      const DST = options?.DST === undefined ? 'ristretto255_XMD:SHA-512_R255MAP_RO_' : options.DST;
-      const xmd = expand_message_xmd(msg, DST, 64, sha512, options?.allowEmptyDST);
+      const DST = _getDST('ristretto255_XMD:SHA-512_R255MAP_RO_', options);
+      const xmd = expand_message_xmd(msg, DST, 64, sha512, _getAllowEmptyDST(options));
       // NOTE: RFC 9380 incorrectly calls this function `ristretto255_map`.
       // In RFC 9496, `map` was the per-point function inside the construction.
       // That also led to confusion that `ristretto255_map` is `mapToCurve`.
@@ -642,8 +646,8 @@ export const ristretto255_hasher: H2CHasherBase<typeof _RistrettoPoint> =
       return ristretto255_hasher.deriveToCurve!(xmd);
     },
     hashToScalar(msg: TArg<Uint8Array>, options?: TArg<H2CDSTOpts>) {
-      const DST = options?.DST === undefined ? _DST_scalar : options.DST;
-      const xmd = expand_message_xmd(msg, DST, 64, sha512, options?.allowEmptyDST);
+      const DST = _getDST(_DST_scalar, options);
+      const xmd = expand_message_xmd(msg, DST, 64, sha512, _getAllowEmptyDST(options));
       return Fn.create(bytesToNumberLE(xmd));
     },
     /**
@@ -703,10 +707,6 @@ export const ristretto255_FROST: TRet<FROST> = /* @__PURE__ */ (() =>
   createFROST({
     name: 'FROST-RISTRETTO255-SHA512-v1',
     Point: _RistrettoPoint,
-    validatePoint: (p) => {
-      // Prime-order wrappers are torsion-free at the abstract-group level.
-      p.assertValidity();
-    },
     hash: sha512,
   }))();
 

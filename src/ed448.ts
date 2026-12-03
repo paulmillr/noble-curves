@@ -23,6 +23,8 @@ import {
 import { createFROST, type FROST } from './abstract/frost.ts';
 import {
   _DST_scalar,
+  _getAllowEmptyDST,
+  _getDST,
   createHasher,
   expand_message_xof,
   type H2CDSTOpts,
@@ -191,7 +193,8 @@ function toMontgomerySecret(secretKey: TArg<Uint8Array>): TRet<Uint8Array> {
 // RFC 8032 `dom4` prefix. Empty contexts are valid; the accepted length range
 // is 0..255 octets inclusive.
 function dom4(data: TArg<Uint8Array>, ctx: TArg<Uint8Array>, phflag: boolean): TRet<Uint8Array> {
-  if (ctx.length > 255) throw new Error('context must be smaller than 255, got: ' + ctx.length);
+  if (ctx.length > 255)
+    throw new RangeError('context must be smaller than 255, got: ' + ctx.length);
   return concatBytes(
     asciiToBytes('SigEd448'),
     new Uint8Array([phflag ? 1 : 0, ctx.length]),
@@ -663,9 +666,9 @@ export const decaf448_hasher: H2CHasherBase<typeof _DecafPoint> = /* @__PURE__ *
   Point: _DecafPoint,
   hashToCurve(msg: TArg<Uint8Array>, options?: TArg<H2CDSTOpts>): _DecafPoint {
     // Preserve explicit empty/invalid DST overrides so expand_message_xof() can reject them.
-    const DST = options?.DST === undefined ? 'decaf448_XOF:SHAKE256_D448MAP_RO_' : options.DST;
+    const DST = _getDST('decaf448_XOF:SHAKE256_D448MAP_RO_', options);
     return decaf448_hasher.deriveToCurve!(
-      expand_message_xof(msg, DST, 112, 224, shake256, options?.allowEmptyDST)
+      expand_message_xof(msg, DST, 112, 224, shake256, _getAllowEmptyDST(options))
     );
   },
   /**
@@ -674,9 +677,9 @@ export const decaf448_hasher: H2CHasherBase<typeof _DecafPoint> = /* @__PURE__ *
    * it must use 84-byte xof (56+56/2), not 64.
    */
   hashToScalar(msg: TArg<Uint8Array>, options?: TArg<H2CDSTOpts>): bigint {
-    const DST = options?.DST === undefined ? _DST_scalar : options.DST;
+    const DST = _getDST(_DST_scalar, options);
     // Can't use `Fn448.fromBytes()`. 64-byte input => 56-byte field element
-    const xof = expand_message_xof(msg, DST, 64, 256, shake256, options?.allowEmptyDST);
+    const xof = expand_message_xof(msg, DST, 64, 224, shake256, _getAllowEmptyDST(options));
     return Fn448.create(bytesToNumberLE(xof));
   },
   /**

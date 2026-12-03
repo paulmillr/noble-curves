@@ -855,8 +855,8 @@ function mapToG1(scalars: bigint[]) {
   return isogenyMapG1(x, y);
 }
 // Internal hash-to-curve step: G2 expects the RFC `m = 2` pair, and the result
-// is the isogeny image on E before the subgroup clear.
+// is the isogeny image on E before the subgroup clear. Reduce the inputs as in mapToG1.
 function mapToG2(scalars: bigint[]) {
-  const { x, y } = getG2_SWU()(Fp2.fromBigTuple(scalars as BigintTuple));
+  const { x, y } = getG2_SWU()(Fp2.create({ c0: scalars[0], c1: scalars[1] }));
   return isogenyMapG2(x, y);
 }

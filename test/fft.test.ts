@@ -661,4 +661,31 @@ describe('FFT', () => {
   }
 });
 
+it('FFT and poly reject null options, non-boolean flags and bad counts', () => {
+  const Fr = bls12_381.fields.Fr;
+  const roots = fft.rootsOfUnity(Fr, 7n);
+  throws(() => fft.FFT(roots, null as never), TypeError);
+  throws(() => fft.FFT(roots, { add: (a: bigint) => a } as never), TypeError);
+  const f = fft.FFT(roots, Fr);
+  const P = fft.poly(Fr, roots);
+  const vals = [1n, 2n, 3n, 4n];
+  for (const bad of [null, 1, 'true']) {
+    throws(() => f.direct(vals, bad as never), TypeError);
+    throws(() => f.direct(vals, false, bad as never), TypeError);
+    throws(() => f.inverse(vals, bad as never), TypeError);
+    throws(() => f.inverse(vals, false, bad as never), TypeError);
+    throws(() => P.lagrange.basis(5n, 4, bad as never), TypeError);
+    throws(() => P.lagrange.eval(vals, 5n, bad as never), TypeError);
+  }
+  eql(f.direct(vals, undefined, undefined), f.direct(vals));
+  for (const bad of [-1, 1.5, NaN]) {
+    throws(() => P.extend(vals, bad), RangeError);
+    throws(() => P.monomial.basis(5n, bad), RangeError);
+  }
+  throws(() => P.extend(vals, '8' as never), TypeError);
+  throws(() => P.monomial.basis(5n, '4' as never), TypeError);
+  throws(() => fft.reverseBits(1, 33), RangeError);
+  throws(() => fft.nextPowerOfTwo(0x8000_0001), RangeError);
+});
+
 it.runWhen(import.meta.url);

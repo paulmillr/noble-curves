@@ -16,6 +16,7 @@ import {
   SWUFpSqrtRatio,
 } from '../src/abstract/hash-to-curve.ts';
 import { Field } from '../src/abstract/modular.ts';
+import { weierstrass } from '../src/abstract/weierstrass.ts';
 import { bls12_381 } from '../src/bls12-381.ts';
 import { ed25519_hasher, ristretto255_hasher } from '../src/ed25519.ts';
 import { decaf448_hasher, ed448_hasher } from '../src/ed448.ts';
@@ -184,6 +185,17 @@ describe('RFC9380 hash-to-curve', () => {
     );
   });
 
+  it('per-call allowEmptyDST must be an own property', () => {
+    const msg = Uint8Array.of(0x8e);
+    const options = Object.assign(Object.create({ allowEmptyDST: true }), { DST: '' });
+    const expected = /allowEmptyDST.*expected own property/;
+    for (const hasher of [bls12_381.G1, ristretto255_hasher, decaf448_hasher]) {
+      throws(() => hasher.hashToCurve(msg, options), expected);
+      throws(() => hasher.hashToScalar(msg, options), expected);
+    }
+    throws(() => bls12_381.G1.encodeToCurve(msg, options), expected);
+  });
+
   it('createHasher default snapshots and option validation', () => {
     const msg = Uint8Array.of(7, 8, 9);
     const dst = Uint8Array.of(1, 2, 3);
@@ -221,6 +233,12 @@ describe('RFC9380 hash-to-curve', () => {
     };
     const hasher = createHasher(nist.p256.Point, () => nist.p256.Point.BASE.toAffine(), defaults);
     throws(() => hasher.encodeToCurve(encodeMsg), /DST/);
+    const invalidEncodeDST = createHasher(nist.p256.Point, () => nist.p256.Point.BASE.toAffine(), {
+      ...defaults,
+      DST: 'fallback',
+      encodeDST: null as never,
+    });
+    throws(() => invalidEncodeDST.encodeToCurve(encodeMsg), /DST/);
 
     const tupleDefaults = {
       DST: 'DST',
@@ -277,6 +295,36 @@ describe('RFC9380 hash-to-curve', () => {
     );
   });
 
+  it('per-call options must be an object', () => {
+    const msg = Uint8Array.of(1, 2, 3);
+    const DST = 'QUUX-V01-CS02-with-expander-SHA256-128';
+    // A DST passed positionally (the bls `hash(msg, DST)` form) must throw, not pick the default.
+    for (const hasher of [nist.p256_hasher, ristretto255_hasher, decaf448_hasher]) {
+      for (const bad of [DST, asciiToBytes(DST), [DST], null, 1, true]) {
+        throws(() => hasher.hashToCurve(msg, bad as never), TypeError);
+        throws(() => hasher.hashToScalar(msg, bad as never), TypeError);
+      }
+    }
+    throws(() => nist.p256_hasher.encodeToCurve(msg, DST as never), TypeError);
+    throws(() => nist.p256_hasher.encodeToCurve(msg, asciiToBytes(DST) as never), TypeError);
+    // Explicit empty / wrong-type DST inside the object still reaches normDST.
+    throws(() => nist.p256_hasher.hashToCurve(msg, { DST: '' }), /DST/);
+    throws(() => ristretto255_hasher.hashToCurve(msg, { DST: 5 as never }), TypeError);
+    // `null` is never a default: neither for the options bag nor for an individual option.
+    const hashers = [nist.p256_hasher, secp256k1_hasher, ed25519_hasher, ed448_hasher];
+    for (const hasher of [...hashers, ristretto255_hasher, decaf448_hasher]) {
+      for (const fn of ['hashToCurve', 'hashToScalar', 'encodeToCurve'] as const) {
+        if (!(hasher as any)[fn]) continue;
+        const f = (m: Uint8Array, o: unknown) => (hasher as any)[fn](m, o);
+        throws(() => f(msg, null), TypeError);
+        throws(() => f(msg, { DST: null }), TypeError);
+        throws(() => f(msg, { DST, allowEmptyDST: null }), TypeError);
+        throws(() => f(msg, { DST, allowEmptyDST: 1 }), TypeError);
+      }
+    }
+    throws(() => bls12_381.longSignatures.hash(msg, null as never), TypeError);
+  });
+
   describe('expand_message_xmd', () => {
     testExpandXMD(sha256, 'expand_message_xmd_SHA256_38');
     testExpandXMD(sha256, 'expand_message_xmd_SHA256_256');
@@ -292,6 +340,12 @@ describe('RFC9380 hash-to-curve', () => {
         () => expand_message_xmd(new Uint8Array([1]), 'DST', 32, noBlockLen as never),
         /blockLen/
       );
+      const m = new Uint8Array([1]);
+      for (const bad of [-1, NaN, 1.5, 2 ** 53, 65536, 8161])
+        throws(() => expand_message_xmd(m, 'DST', bad, sha256), RangeError);
+      throws(() => expand_message_xmd(m, 'DST', '32' as never, sha256), TypeError);
+      throws(() => expand_message_xmd(m, 'DST', 32, sha256, 1 as never), TypeError);
+      throws(() => expand_message_xmd(m, 'DST', 32, sha256, null as never), TypeError);
     });
   });
   describe('expand_message_xof', () => {
@@ -299,7 +353,15 @@ describe('RFC9380 hash-to-curve', () => {
     testExpandXOF(shake128, 'expand_message_xof_SHAKE128_256');
     testExpandXOF(shake256, 'expand_message_xof_SHAKE256_36');
     it('invalid lenInBytes and k guards', () => {
-      throws(() => expand_message_xof(new Uint8Array([1]), 'DST', -1, 128, shake128), /lenInBytes/);
+      const m = new Uint8Array([1]);
+      for (const bad of [-1, NaN, 1.5, 2 ** 53]) {
+        throws(() => expand_message_xof(m, 'DST', bad, 128, shake128), RangeError);
+        throws(() => expand_message_xof(m, 'DST', 32, bad, shake128), RangeError);
+      }
+      throws(() => expand_message_xof(m, 'DST', '32' as never, 128, shake128), TypeError);
+      throws(() => expand_message_xof(m, 'DST', 32, '128' as never, shake128), TypeError);
+      throws(() => expand_message_xof(m, 'DST', 32, 128, shake128, 1 as never), TypeError);
+      throws(() => expand_message_xof(m, 'DST', 32, 128, shake128, null as never), TypeError);
 
       const dst = new Uint8Array(256).fill(1);
       throws(() => expand_message_xof(new Uint8Array([1]), dst, 32, NaN, shake128), /k/);
@@ -320,7 +382,7 @@ describe('RFC9380 hash-to-curve', () => {
             128,
             failCreate as never
           ),
-        /lenInBytes/
+        RangeError
       );
     });
   });
@@ -337,20 +399,42 @@ describe('RFC9380 hash-to-curve', () => {
   );
   testCurve(ed448_hasher, 'edwards448_XOF_SHAKE256_ELL2_RO_', 'edwards448_XOF_SHAKE256_ELL2_NU_');
 
+  it('mapToCurve treats u, u + p and u - p as the same field element', () => {
+    for (const hasher of [
+      nist.p256_hasher,
+      nist.p384_hasher,
+      nist.p521_hasher,
+      secp256k1_hasher,
+      bls12_381.G1,
+      ed25519_hasher,
+      ed448_hasher,
+    ]) {
+      const p = hasher.Point.Fp.ORDER;
+      for (const u of [0n, 1n, 2n, 12345n]) {
+        const Q = hasher.mapToCurve(u);
+        eql(hasher.mapToCurve(u + p).equals(Q), true);
+        eql(hasher.mapToCurve(u - p).equals(Q), true);
+      }
+    }
+    const p = bls12_381.fields.Fp.ORDER;
+    const Q = bls12_381.G2.mapToCurve([1n, 2n]);
+    eql(bls12_381.G2.mapToCurve([1n + p, 2n - p]).equals(Q), true);
+  });
+
   it('hash_to_field validates count, extension degree, k, and characteristic', () => {
     const msg = new Uint8Array([1, 2, 3]);
     const opts = { DST: 'DST', p: 17n, m: 1, k: 128, expand: 'xmd' as const, hash: sha256 };
-    throws(() => hash_to_field(msg, 0, opts));
-    throws(() => hash_to_field(msg, 1, { ...opts, m: 0 }));
-
-    throws(() => hash_to_field(msg, 1, { ...opts, m: NaN }), /"m" expected safe integer/);
-    throws(() => hash_to_field(msg, 1, { ...opts, m: 1.5 }), /"m" expected safe integer/);
-    throws(() => hash_to_field(msg, 1, { ...opts, m: Infinity }), /"m" expected safe integer/);
-
-    throws(() => hash_to_field(msg, 1, { ...opts, k: NaN }), /"k" expected safe integer/);
-    throws(() => hash_to_field(msg, 1, { ...opts, k: 1.5 }), /"k" expected safe integer/);
-    throws(() => hash_to_field(msg, 1, { ...opts, k: Infinity }), /"k" expected safe integer/);
-    throws(() => hash_to_field(msg, 1, { ...opts, k: -1 }), /invalid k/);
+    throws(() => hash_to_field(msg, 0, opts), RangeError);
+    throws(() => hash_to_field(msg, 1, { ...opts, m: 0 }), RangeError);
+    for (const bad of [-1, NaN, 1.5, Infinity]) {
+      throws(() => hash_to_field(msg, bad, opts), RangeError);
+      throws(() => hash_to_field(msg, 1, { ...opts, m: bad }), RangeError);
+      throws(() => hash_to_field(msg, 1, { ...opts, k: bad }), RangeError);
+    }
+    throws(() => hash_to_field(msg, '1' as never, opts), TypeError);
+    throws(() => hash_to_field(msg, 1, null as never), TypeError);
+    throws(() => hash_to_field(msg, 1, { ...opts, allowEmptyDST: 1 as never }), TypeError);
+    throws(() => hash_to_field(msg, 1, { ...opts, allowEmptyDST: null as never }), TypeError);
     eql(hash_to_field(msg, 1, { ...opts, k: 0 })[0].length, 1);
 
     throws(() => hash_to_field(msg, 1, { ...opts, p: 1n }), /characteristic/);
@@ -386,6 +470,39 @@ it('SWU, isogenyMap, and sqrt_ratio edge cases', () => {
   eql(SWUFpSqrtRatio(Fp11, 2n)(0n, 0n), { isValid: false, value: 0n });
 
   throws(() => SWUFpSqrtRatio({ ORDER: 11n } as any, 2n), /"BYTES" expected number/);
+});
+
+it('SWU hash and encode avoid variable-time field inversion', () => {
+  const curve = nist.p256.Point.CURVE();
+  const field = Field(curve.p);
+  let inversions = 0;
+  const Fp = Object.create(field, {
+    inv: {
+      value(n: bigint) {
+        inversions++;
+        return field.inv(n);
+      },
+    },
+    div: {
+      value(a: bigint, b: bigint) {
+        inversions++;
+        return field.div(a, b);
+      },
+    },
+  });
+  const swu = mapToCurveSimpleSWU(Fp, { A: curve.a, B: curve.b, Z: Fp.neg(10n) });
+  const hasher = createHasher(
+    weierstrass(curve, { Fp }),
+    ([u]) => swu(u),
+    nist.p256_hasher.defaults
+  );
+  const msg = asciiToBytes('abc');
+  inversions = 0;
+  const point = hasher.hashToCurve(msg);
+  const encoded = hasher.encodeToCurve(msg);
+  eql(inversions, 0);
+  eql(point.toHex(), nist.p256_hasher.hashToCurve(msg).toHex());
+  eql(encoded.toHex(), nist.p256_hasher.encodeToCurve(msg).toHex());
 });
 
 it.runWhen(import.meta.url);

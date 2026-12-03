@@ -86,7 +86,9 @@ function createSWU(Point: WeierstrassPointCons<bigint>, opts: SwuOpts) {
   // RFC 9380's NIST suites here all use m = 1, so createHasher passes one field element per map.
   // Building the SWU sqrt-ratio helper eagerly adds noticeable `nist.js` import cost, so defer it
   // to first use; after that the cached mapper is reused directly.
-  return (scalars: bigint[]) => (map || (map = mapToCurveSimpleSWU(Point.Fp, opts)))(scalars[0]);
+  // The SWU sign test requires the canonical representative of the field element.
+  return (scalars: bigint[]) =>
+    (map || (map = mapToCurveSimpleSWU(Point.Fp, opts)))(Point.Fp.create(scalars[0]));
 }
 
 // NIST P256

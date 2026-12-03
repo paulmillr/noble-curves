@@ -346,6 +346,19 @@ describe('ed448', () => {
         );
       }
     });
+    it('rejects context bytes passed in place of the options object', () => {
+      // A Uint8Array is typeof 'object': it must not be accepted as `{}` (empty context).
+      const v = VECTORS_RFC8032_CTX[0];
+      const message = bytes(v.message);
+      const secretKey = bytes(v.secretKey);
+      const publicKey = bytes(v.publicKey);
+      const context = bytes(v.context);
+      throws(() => ed.sign(message, secretKey, context as never), /"options" expected object/);
+      throws(
+        () => ed.verify(bytes(v.signature), message, publicKey, context as never),
+        /expected valid options object/
+      );
+    });
   });
 
   describe('ed448ph', () => {

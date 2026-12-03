@@ -3,7 +3,7 @@
 
 # WebCrypto issues
 
-## No way to get public keys
+## Public-key derivation
 
 - Export of raw secret key is prohibited by spec:
   - https://w3c.github.io/webcrypto/#ecdsa-operations-export-key
@@ -15,9 +15,9 @@
        then throw a SyntaxError."
 - SPKI (Simple public-key infrastructure) is public-key-only
 - PKCS8 is secret-key-only
-- No way to get public key from secret key, but we convert to JWK and then
-  create it manually, since a JWK secret key includes both private and public
-  parts.
+- For private JWK inputs, use the provider's getPublicKey when available. Older providers can
+  export an extractable private key as JWK. For a non-extractable JWK, derive the public bytes
+  with the corresponding noble curve after native private-key validation.
 - Noble supports generating keys for both sign, verify & getSharedSecret,
   but JWK key includes usage, which forces us to patch it (non-JWK is ok)
 - We have import/export for 'raw', but it doesn't work in Firefox / Safari
@@ -41,7 +41,15 @@ There seems no reasonable way to check for availability, other than actually cal
  * @module
  */
 /*! noble-curves - MIT License (c) 2022 Paul Miller (paulmillr.com) */
-import { abytes, copyBytes, isBytes, validateObject, type TArg, type TRet } from './utils.ts';
+import {
+  _getOwnOption,
+  abytes,
+  copyBytes,
+  isBytes,
+  validateObject,
+  type TArg,
+  type TRet,
+} from './utils.ts';
 
 /** Raw type */
 const TYPE_RAW = 'raw';
@@ -114,7 +122,8 @@ function copyJwk(key: JsonWebKey): JsonWebKey {
 
 type CryptoKey = Awaited<ReturnType<typeof crypto.subtle.importKey>>;
 type KeyUsage = 'deriveBits' | 'deriveKey' | 'sign' | 'verify';
-type Algo = string | { name: string; namedCurve: string };
+type NistCurve = 'P-256' | 'P-384' | 'P-521';
+type Algo = 'Ed25519' | 'Ed448' | 'X25519' | 'X448' | { name: string; namedCurve: NistCurve };
 type SigAlgo = string | { name: string; hash?: { name: string } };
 
 type KeyUtils = {
@@ -127,13 +136,51 @@ type KeyUtils = {
   ): TRet<Promise<Key>>;
 };
 
+function decodeJwkScalar(value: string, keyLen: number): Uint8Array {
+  const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
+  const binary = atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '='));
+  // Bun can omit leading zeroes for P-521.
+  if (binary.length > keyLen) throw new RangeError('JWK scalar is too long');
+  const raw = new Uint8Array(keyLen);
+  const offset = keyLen - binary.length;
+  for (let i = 0; i < binary.length; i++) raw[offset + i] = binary.charCodeAt(i);
+  return raw;
+}
+
+// Older providers lack getPublicKey(). For a non-extractable JWK, derive the public bytes
+// from its supplied scalar after WebCrypto validates the private key.
+async function publicFromScalar(algo: Algo, d: string, keyLen: number): Promise<Uint8Array> {
+  const secret = decodeJwkScalar(d, keyLen);
+  try {
+    if (typeof algo !== 'string') {
+      const { p256, p384, p521 } = await import('./nist.ts');
+      const curves = { 'P-256': p256, 'P-384': p384, 'P-521': p521 };
+      return curves[algo.namedCurve].getPublicKey(secret, false);
+    }
+    if (algo === 'Ed25519' || algo === 'X25519') {
+      const { ed25519, x25519 } = await import('./ed25519.ts');
+      return (algo === 'Ed25519' ? ed25519 : x25519).getPublicKey(secret);
+    }
+    const { ed448, x448 } = await import('./ed448.ts');
+    return (algo === 'Ed448' ? ed448 : x448).getPublicKey(secret);
+  } finally {
+    secret.fill(0);
+  }
+}
+
 function assertType(type: 'private' | 'public', key: any) {
   // Callers are expected to pass a non-null key-like object; `null` / `undefined` still fail first
   // via property access before reaching the explicit wrapper error.
   if (key.type !== type) throw new Error(`invalid key type, expected ${type}`);
 }
 
-function createKeyUtils(algo: Algo, derive: boolean, keyLen: number, pkcs8header: string) {
+function createKeyUtils(
+  algo: Algo,
+  derive: boolean,
+  keyLen: number,
+  pkcs8header: string,
+  getEcdhPublicKey?: WebCryptoBaseCurve['getPublicKey']
+) {
   const secUsage: KeyUsage[] = derive ? ['deriveBits'] : ['sign'];
   const pubUsage: KeyUsage[] = derive ? [] : ['verify'];
   // Return Uint8Array instead of ArrayBuffer
@@ -195,15 +242,7 @@ function createKeyUtils(algo: Algo, derive: boolean, keyLen: number, pkcs8header
         // scure-base base64urlnopad could have been used, but we can't add more deps.
         // pkcs8 would be even more fragile
         const jwk = await crypto.exportKey(TYPE_JWK, key);
-        const base64 = jwk.d.replace(/-/g, '+').replace(/_/g, '/'); // base64url
-        const pad = base64.length % 4 ? '='.repeat(4 - (base64.length % 4)) : ''; // add padding
-        const binary = atob(base64 + pad);
-        // This is not ASCII, and not text: this is only semi-safe with atob output
-        const raw = Uint8Array.from(binary, (c) => c.charCodeAt(0));
-        // Pad key to key len because Bun strips leading zero for P-521 only
-        const res = new Uint8Array(keyLen);
-        res.set(raw, keyLen - raw.length);
-        return res as TRet<Key>;
+        return decodeJwkScalar(jwk.d, keyLen) as TRet<Key>;
       }
       const keyi = await crypto.exportKey(format, key);
       return arrBufToU8(keyi, format);
@@ -221,14 +260,33 @@ function createKeyUtils(algo: Algo, derive: boolean, keyLen: number, pkcs8header
     opts: TArg<WebCryptoOpts> = {}
   ): Promise<TRet<Key>> {
     validateObject(opts, {}, { formatSec: 'string', formatPub: 'string' }, 'opts');
-    const fsec = opts.formatSec ?? dfsec;
-    const fpub = opts.formatPub ?? dfpub;
-    // Export to jwk, remove private scalar and then convert to format
-    const jwk = (
-      fsec === TYPE_JWK ? { ...secretKey } : await priv.convert(secretKey, fsec, TYPE_JWK)
-    ) as JsonWebKey;
+    const fsec = _getOwnOption(opts, 'formatSec') ?? dfsec;
+    const fpub = _getOwnOption(opts, 'formatPub') ?? dfpub;
+    let jwk: JsonWebKey;
+    if (fsec === TYPE_JWK) {
+      const key = { ...secretKey } as JsonWebKey;
+      validateObject(key, { d: 'string' }, {}, 'secretKey');
+      if (_getOwnOption(key, 'use') === 'enc' && getEcdhPublicKey)
+        return getEcdhPublicKey(key, { formatSec: fsec, formatPub: fpub });
+      key.key_ops = secUsage;
+      const subtle = getSubtle();
+      const nativeDerive = typeof subtle.getPublicKey === 'function';
+      const extractable = !nativeDerive && _getOwnOption(key, 'ext') !== false;
+      const privateKey = await subtle.importKey(TYPE_JWK, key, algo, extractable, secUsage);
+      assertType('private', privateKey);
+      if (nativeDerive) {
+        try {
+          return pub.export(await subtle.getPublicKey(privateKey, pubUsage), fpub);
+        } catch (error) {
+          if ((error as Error)?.name !== 'NotSupportedError') throw error;
+        }
+      }
+      if (!extractable)
+        return pub.convert(await publicFromScalar(algo, key.d!, keyLen), TYPE_RAW, fpub);
+      jwk = await subtle.exportKey(TYPE_JWK, privateKey);
+    } else jwk = (await priv.convert(secretKey, fsec, TYPE_JWK)) as JsonWebKey;
     delete jwk.d;
-    jwk.key_ops = pubUsage;
+    jwk.key_ops = pubUsage.slice();
     if (fpub === TYPE_JWK) return jwk as TRet<Key>;
     return pub.convert(jwk, TYPE_JWK, fpub);
   }
@@ -277,7 +335,8 @@ function createKeyUtils(algo: Algo, derive: boolean, keyLen: number, pkcs8header
 
 function createSigner(
   keys: ReturnType<typeof createKeyUtils>,
-  algo: SigAlgo
+  algo: SigAlgo,
+  sigLen: number
 ): TRet<WebCryptoSigner> {
   return {
     // Historical param name: wrappers pass message bytes here, while WebCrypto performs the
@@ -292,7 +351,7 @@ function createSigner(
       validateObject(opts, {}, { formatSec: 'string', formatPub: 'string' }, 'opts');
       // Snapshot before the first await so a writable alias cannot replace the message.
       const message = copyBytes(abytes(msgHash, undefined, 'message'));
-      const key = await keys.priv.import(secretKey, opts.formatSec ?? dfsec);
+      const key = await keys.priv.import(secretKey, _getOwnOption(opts, 'formatSec') ?? dfsec);
       const sig = await getSubtle().sign(algo, key, message);
       return new Uint8Array(sig) as TRet<Uint8Array>;
     },
@@ -304,9 +363,10 @@ function createSigner(
     ): Promise<boolean> {
       validateObject(opts, {}, { formatSec: 'string', formatPub: 'string' }, 'opts');
       // Snapshot both deferred byte inputs before awaiting key import.
-      const signatureBytes = copyBytes(abytes(signature, undefined, 'signature'));
+      // A wrong-length signature is misuse: WebCrypto would just report it as invalid.
+      const signatureBytes = copyBytes(abytes(signature, sigLen, 'signature'));
       const message = copyBytes(abytes(msgHash, undefined, 'message'));
-      const key = await keys.pub.import(publicKey, opts.formatPub ?? dfpub);
+      const key = await keys.pub.import(publicKey, _getOwnOption(opts, 'formatPub') ?? dfpub);
       return await getSubtle().verify(algo, key, signatureBytes, message);
     },
   };
@@ -328,8 +388,8 @@ function createECDH(
       validateObject(opts, {}, { formatSec: 'string', formatPub: 'string' }, 'opts');
       // Snapshot every deferred input before importing the local key: that import awaits before the
       // peer and public-key format are consumed.
-      const formatSec = opts.formatSec === undefined ? dfsec : opts.formatSec;
-      const formatPub = opts.formatPub === undefined ? dfpub : opts.formatPub;
+      const formatSec = _getOwnOption(opts, 'formatSec') ?? dfsec;
+      const formatPub = _getOwnOption(opts, 'formatPub') ?? dfpub;
       const peer: TArg<Key> = isBytes(publicKeyB)
         ? copyBytes(abytes(publicKeyB, undefined, 'publicKey'))
         : copyJwk(publicKeyB as JsonWebKey);
@@ -387,6 +447,8 @@ export type WebCryptoSigner = {
    * @param publicKey - Public key in one supported format.
    * @param opts - Optional key-format overrides. See {@link WebCryptoOpts}.
    * @returns `true` when the signature is valid.
+   * @throws On wrong argument types or options. {@link TypeError}
+   * @throws On wrong signature length. {@link RangeError}
    */
   verify(
     signature: TArg<Uint8Array>,
@@ -421,14 +483,20 @@ export type WebCryptoEdDSA = WebCryptoBaseCurve & WebCryptoSigner;
 export type WebCryptoMontgomery = WebCryptoBaseCurve & WebCryptoECDH;
 
 function wrapECDSA(
-  curve: 'P-256' | 'P-384' | 'P-521',
+  curve: NistCurve,
   hash: string,
   keyLen: number,
   pkcs8header: string
 ): TRet<WebCryptoECDSA> {
   const ECDH_ALGO = { name: 'ECDH', namedCurve: curve };
-  const keys = createKeyUtils({ name: 'ECDSA', namedCurve: curve }, false, keyLen, pkcs8header);
   const keysEcdh = createKeyUtils(ECDH_ALGO, true, keyLen, pkcs8header);
+  const keys = createKeyUtils(
+    { name: 'ECDSA', namedCurve: curve },
+    false,
+    keyLen,
+    pkcs8header,
+    keysEcdh.getPublicKey
+  );
   return Object.freeze({
     name: curve,
     // Support probing comes from the sign-side wrapper only; ECDH availability is not checked
@@ -436,7 +504,7 @@ function wrapECDSA(
     isSupported: keys.isSupported,
     getPublicKey: keys.getPublicKey,
     keygen: createKeygenA(keys.utils.randomSecretKey, keys.getPublicKey),
-    ...createSigner(keys, { name: 'ECDSA', hash: { name: hash } }),
+    ...createSigner(keys, { name: 'ECDSA', hash: { name: hash } }, 2 * keyLen),
     ...createECDH(keysEcdh, ECDH_ALGO, keyLen),
     utils: Object.freeze({
       ...keys.utils,
@@ -446,12 +514,14 @@ function wrapECDSA(
         outFormat?: WebCryptoFormat
       ): Promise<TRet<Key>> {
         const jwk = inFormat === TYPE_JWK ? (key as JsonWebKey) : undefined;
+        const isObj = jwk && typeof jwk === 'object';
+        const keyOps = isObj ? _getOwnOption(jwk, 'key_ops') : undefined;
         // `wrapECDSA(...)` exposes the same key material for both sign and derive, so an ECDH-flavored
         // JWK secret key from `getSharedSecret(...)` should still round-trip through `utils`.
+        // Route `use: 'enc'` JWKs to ECDH too, as getPublicKey() does: ECDSA import rejects them.
         if (
-          Array.isArray(jwk?.key_ops) &&
-          jwk.key_ops.length === 1 &&
-          jwk.key_ops[0] === 'deriveBits'
+          (Array.isArray(keyOps) && keyOps.length === 1 && keyOps[0] === 'deriveBits') ||
+          (isObj && _getOwnOption(jwk, 'use') === 'enc')
         )
           return keysEcdh.utils.convertSecretKey(key, inFormat, outFormat);
         return keys.utils.convertSecretKey(key, inFormat, outFormat);
@@ -473,7 +543,7 @@ function wrapEdDSA(
     // without adding extra JWK-metadata or extractability guardrails of its own.
     getPublicKey: keys.getPublicKey,
     keygen: createKeygenA(keys.utils.randomSecretKey, keys.getPublicKey),
-    ...createSigner(keys, { name: curve }),
+    ...createSigner(keys, { name: curve }, 2 * keyLen),
     utils: keys.utils,
   });
 }

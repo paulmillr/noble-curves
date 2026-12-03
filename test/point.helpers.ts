@@ -24,6 +24,15 @@ import { secp256k1 } from '../src/secp256k1.ts';
 import { miscCurves, secp192r1, secp224r1 } from './_more-curves.helpers.ts';
 import { bytesToHex as hex, hexToBytes, invert, mod } from './utils.helpers.ts';
 
+// RFC 8032 5.1: ed25519ctx needs a non-empty context; generic sign/verify tests pass none.
+const ed25519ctxOpts = { context: Uint8Array.of(1) };
+const ed25519ctxWithCtx = {
+  ...ed25519ctx,
+  sign: (msg, secretKey, opts) => ed25519ctx.sign(msg, secretKey, { ...ed25519ctxOpts, ...opts }),
+  verify: (sig, msg, publicKey, opts) =>
+    ed25519ctx.verify(sig, msg, publicKey, { ...ed25519ctxOpts, ...opts }),
+};
+
 // prettier-ignore
 export const CURVES = {
   secp192r1,
@@ -33,7 +42,7 @@ export const CURVES = {
   secp521r1,
   secp256k1,
   ed25519,
-  ed25519ctx,
+  ed25519ctx: ed25519ctxWithCtx,
   ed25519ph,
   ed448,
   ed448ph,

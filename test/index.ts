@@ -20,6 +20,7 @@ import './endomorphism.test.ts';
 import './fft.test.ts';
 import './info.test.ts';
 import './misc.test.ts';
+import './options.test.ts';
 import './montgomery.test.ts';
 import './nist.test.ts';
 import './poseidon.test.ts';

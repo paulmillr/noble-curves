@@ -37,6 +37,7 @@ import {
   bytesToNumberBE,
   concatBytes,
   createHmacDrbg,
+  _getOwnOption,
   hexToBytes,
   isBytes,
   validateObject,
@@ -218,8 +219,10 @@ export type ECDSASignOpts = {
 };
 
 function validateSigFormat(format: string): ECDSASignatureFormat {
+  if (typeof format !== 'string')
+    throw new TypeError('Signature format must be a string, got type=' + typeof format);
   if (!['compact', 'recovered', 'der'].includes(format))
-    throw new Error('Signature format must be "compact", "recovered", or "der"');
+    throw new RangeError('Signature format must be "compact", "recovered", or "der"');
   return format as ECDSASignatureFormat;
 }
 
@@ -233,8 +236,9 @@ function validateSigOpts<T extends ECDSASignOpts, D extends Required<ECDSASignOp
   // intentionally ignored so shared / superset option bags stay valid here too.
   // `extraEntropy` stays an opaque payload until the signing path consumes it.
   for (let optName of Object.keys(def) as (keyof D)[]) {
+    const value = _getOwnOption(opts, optName as keyof T);
     // @ts-ignore
-    optsn[optName] = opts[optName] === undefined ? def[optName] : opts[optName];
+    optsn[optName] = value === undefined ? def[optName] : value;
   }
   abool(optsn.lowS!, 'lowS');
   abool(optsn.prehash!, 'prehash');
@@ -446,7 +450,10 @@ export interface ECDSA extends ECDH {
    * @param message - Message bytes.
    * @param publicKey - Encoded public key.
    * @param opts - Optional verification tweaks. See {@link ECDSAVerifyOpts}.
-   * @returns Whether the signature is valid.
+   * @returns Whether the signature is valid. Correctly sized inputs that fail to decode return
+   *   `false`.
+   * @throws On wrong argument types or invalid options. {@link TypeError}
+   * @throws On wrong signature or public-key length, or an unknown format. {@link RangeError}
    */
   verify: (
     signature: TArg<Uint8Array>,
@@ -523,26 +530,22 @@ export function weierstrass<T>(
 
   // Snapshot every hook and take an owned copy of nested GLV configuration. Later mutations of
   // the caller's options must not change arithmetic, subgroup, or codec policy.
-  const {
-    endo: endoOpts,
-    allowInfinityPoint,
-    clearCofactor,
-    isTorsionFree,
-    fromBytes,
-    toBytes,
-  } = extraOpts;
-  const randomBytes = extraOpts.randomBytes === undefined ? wcRandomBytes : extraOpts.randomBytes;
+  const endoOpts = _getOwnOption(extraOpts, 'endo');
+  const allowInfinityPoint = _getOwnOption(extraOpts, 'allowInfinityPoint');
+  const clearCofactor = _getOwnOption(extraOpts, 'clearCofactor');
+  const isTorsionFree = _getOwnOption(extraOpts, 'isTorsionFree');
+  const fromBytes = _getOwnOption(extraOpts, 'fromBytes');
+  const toBytes = _getOwnOption(extraOpts, 'toBytes');
+  const randomBytes = _getOwnOption(extraOpts, 'randomBytes') ?? wcRandomBytes;
+  let endo: EndomorphismOpts | undefined;
   if (endoOpts) {
-    if (!Fp.is0(CURVE.a) || typeof endoOpts.beta !== 'bigint' || !Array.isArray(endoOpts.basises)) {
+    const beta = _getOwnOption(endoOpts, 'beta');
+    const basises = _getOwnOption(endoOpts, 'basises');
+    if (!Fp.is0(CURVE.a) || typeof beta !== 'bigint' || !Array.isArray(basises)) {
       throw new Error('invalid endo: expected "beta": bigint and "basises": array');
     }
+    endo = { beta, basises: basises.map((basis) => [...basis]) as EndoBasis };
   }
-  const endo = endoOpts
-    ? {
-        beta: endoOpts.beta,
-        basises: endoOpts.basises!.map((basis) => [...basis]) as EndoBasis,
-      }
-    : undefined;
 
   const lengths = getWLengths(Fp as TArg<IField<T>>, Fn);
 
@@ -560,7 +563,7 @@ export function weierstrass<T>(
     // encoder would emit an all-zero byte string that decodes back as a different point. Only
     // curves that opt into infinity as a public point value get the SEC 1 byte form.
     if (point.is0()) {
-      if (!allowInfinityPoint) throw new Error('bad point: ZERO');
+      if (!allowInfinityPoint) throw new RangeError('bad point: ZERO');
       return Uint8Array.of(0) as TRet<Uint8Array>; // SEC 1 v2.0 §2.3.3
     }
     const { x, y } = point.toAffine();
@@ -589,15 +592,16 @@ export function weierstrass<T>(
     // No actual validation is done here: use .assertValidity()
     if (length === comp && (head === 0x02 || head === 0x03)) {
       const x = Fp.fromBytes(tail);
-      if (!Fp.isValid(x)) throw new Error('bad point: is not on curve, wrong x');
+      if (!Fp.isValid(x)) throw new RangeError('bad point: is not on curve, wrong x');
       const y2 = weierstrassEquation(x); // y² = x³ + ax + b
       let y: T;
       try {
         y = Fp.sqrt(y2); // y = y² ^ (p+1)/4
       } catch (sqrtError) {
         const err = sqrtError instanceof Error ? ': ' + sqrtError.message : '';
-        throw new Error('bad point: is not on curve, sqrt error' + err);
+        throw new RangeError('bad point: is not on curve, sqrt error' + err);
       }
+      if (Fp.is0(y)) throw new RangeError('bad point: y=0');
       assertCompressionIsSupported();
       const evenY = Fp.isOdd!(y);
       const evenH = (head & 1) === 1; // ECDSA-specific
@@ -608,10 +612,11 @@ export function weierstrass<T>(
       const L = Fp.BYTES;
       const x = Fp.fromBytes(tail.subarray(0, L));
       const y = Fp.fromBytes(tail.subarray(L, L * 2));
-      if (!isValidXY(x, y)) throw new Error('bad point: is not on curve');
+      if (!isValidXY(x, y)) throw new RangeError('bad point: is not on curve');
+      if (Fp.is0(y)) throw new RangeError('bad point: y=0');
       return { x, y };
     } else {
-      throw new Error(
+      throw new RangeError(
         `bad point: got length ${length}, expected compressed=${comp} or uncompressed=${uncomp}`
       );
     }
@@ -651,7 +656,8 @@ export function weierstrass<T>(
 
   /** Asserts coordinate is valid: 0 <= n < Fp.ORDER. */
   function acoord(title: string, n: T, banZero = false) {
-    if (!Fp.isValid(n) || (banZero && Fp.is0(n))) throw new Error(`bad point coordinate ${title}`);
+    if (!Fp.isValid(n) || (banZero && Fp.is0(n)))
+      throw new RangeError(`bad point coordinate ${title}`);
     // Extension-field elements are objects. Keep point coordinates detached from caller-owned
     // objects so their mutation cannot invalidate cached on-curve / subgroup checks. Primitive
     // field elements (bigints in shipped prime fields) are already immutable values.
@@ -754,6 +760,7 @@ export function weierstrass<T>(
      * @param isLazy - true will defer table computation until the first multiplication
      */
     precompute(windowSize: number = 6, isLazy = true): Point {
+      abool(isLazy, 'isLazy');
       wnaf.setWindowSize(this, windowSize);
       if (!isLazy) this.multiply(_3n); // random number
       return this;
@@ -766,17 +773,22 @@ export function weierstrass<T>(
       if (p.is0()) {
         // (0, 1, 0) aka ZERO is invalid in most contexts.
         // In BLS, ZERO can be serialized, so we allow it.
-        // Keep the accepted infinity encoding canonical: projective-equivalent (X, Y, 0) points
-        // like (1, 1, 0) compare equal to ZERO, but only (0, 1, 0) should pass this guard.
-        if (allowInfinityPoint && Fp.is0(p.X) && Fp.eql(p.Y, Fp.ONE) && Fp.is0(p.Z)) return;
-        throw new Error('bad point: ZERO');
+        // The curve equation at Z = 0 requires X = 0. The constructor requires Y != 0,
+        // so any (0, Y, 0) represents infinity and serializes to the same bytes.
+        if (allowInfinityPoint && Fp.is0(p.X) && Fp.is0(p.Z)) return;
+        throw new RangeError('bad point: ZERO');
       }
       if (validityCache.has(p)) return;
-      // Some 3rd-party test vectors require different wording between here & `fromCompressedHex`
-      const { x, y } = p.toAffine();
-      if (!Fp.isValid(x) || !Fp.isValid(y)) throw new Error('bad point: x or y not field elements');
-      if (!isValidXY(x, y)) throw new Error('bad point: equation left != right');
-      if (!p.isTorsionFree()) throw new Error('bad point: not in prime-order subgroup');
+      // Check Y²Z = X³ + aXZ² + bZ³ directly. Hash-to-curve calls this on
+      // secret-derived points, so avoid the variable-time inversion in toAffine().
+      const { X, Y, Z } = p;
+      const Z2 = Fp.sqr(Z);
+      const left = Fp.mul(Fp.sqr(Y), Z);
+      const X3 = Fp.mul(Fp.sqr(X), X);
+      const right = Fp.add(Fp.add(X3, mulA(Fp.mul(X, Z2))), Fp.mul(CURVE.b, Fp.mul(Z2, Z)));
+      // Some 3rd-party test vectors require different wording between here & `fromCompressedHex`.
+      if (!Fp.eql(left, right)) throw new RangeError('bad point: equation left != right');
+      if (!p.isTorsionFree()) throw new RangeError('bad point: not in prime-order subgroup');
       validityCache.add(p);
     }
 
@@ -997,10 +1009,10 @@ export function weierstrass<T>(
     clearCofactor(): Point {
       if (cofactor === _1n) return this; // Fast-path
       if (clearCofactor) return clearCofactor(Point, this) as Point;
-      // Default fallback assumes the cofactor fits the usual subgroup-scalar
-      // multiplyUnsafe() contract. Curves with larger / structured cofactors
-      // should define a clearCofactor override anyway (e.g. psi/Frobenius maps).
-      return this.multiplyUnsafe(cofactor);
+      // Cofactors can exceed Fn.ORDER, as with BN254 G2.
+      return cofactor < Fn.ORDER
+        ? this.multiplyUnsafe(cofactor)
+        : wnaf.mulUnsafe(this, cofactor, normalize);
     }
 
     isSmallOrder(): boolean {
@@ -1132,8 +1144,9 @@ export function ecdh(
   ecdhOpts: TArg<{ randomBytes?: (bytesLength?: number) => TRet<Uint8Array> }> = {}
 ): ECDH {
   validatePointCons(Point);
+  validateObject(ecdhOpts, {}, { randomBytes: 'function' });
   const { Fn } = Point;
-  const randomBytes_ = ecdhOpts.randomBytes === undefined ? wcRandomBytes : ecdhOpts.randomBytes;
+  const randomBytes_ = _getOwnOption(ecdhOpts, 'randomBytes') ?? wcRandomBytes;
   // Keep the advertised seed length aligned with mapHashToField(), which keeps a hard 16-byte
   // minimum even on toy curves.
   const lengths = Object.assign(getWLengths(Point.Fp, Fn), {
@@ -1151,6 +1164,8 @@ export function ecdh(
 
   function isValidPublicKey(publicKey: TArg<Uint8Array>, isCompressed?: boolean): boolean {
     const { publicKey: comp, publicKeyUncompressed } = lengths;
+    // Misuse throws; only keys that fail validation return false.
+    if (isCompressed !== undefined) abool(isCompressed, 'isCompressed');
     try {
       const l = publicKey.length;
       if (isCompressed === true && l !== comp) return false;
@@ -1280,7 +1295,12 @@ export function ecdsa(
       bits2int_modN: 'function',
     }
   );
-  const opts = Object.assign({}, ecdsaOpts) as ECDSAOpts;
+  // Snapshot only own option values: inherited Object.prototype keys (pollution) are ignored.
+  const opts: ECDSAOpts = Object.create(null);
+  for (const k of ['hmac', 'lowS', 'randomBytes', 'bits2int', 'bits2int_modN'] as const) {
+    const v = _getOwnOption(ecdsaOpts as ECDSAOpts, k);
+    if (v !== undefined) (opts as any)[k] = v;
+  }
   const randomBytes = opts.randomBytes === undefined ? wcRandomBytes : opts.randomBytes;
   const hmac =
     opts.hmac === undefined
@@ -1499,7 +1519,7 @@ export function ecdsa(
     secretKey: TArg<Uint8Array>,
     opts: TArg<ECDSASignOpts>
   ) {
-    const { lowS, prehash, extraEntropy } = validateSigOpts(opts, defaultSigOpts);
+    const { lowS, prehash, extraEntropy, format } = validateSigOpts(opts, defaultSigOpts);
     message = validateMsgAndHash(message, prehash); // RFC6979 3.2 A: h1 = H(m)
     // We can't later call bits2octets, since nested bits2int is broken for curves
     // with fnBits % 8 !== 0. Because of that, we unwrap it here as int2octets call.
@@ -1509,7 +1529,7 @@ export function ecdsa(
     if (!Fn.isValidNot0(d)) throw new Error('invalid private key');
     const seedArgs: TArg<Uint8Array>[] = [int2octets(d), int2octets(h1int)];
     // extraEntropy. RFC6979 3.6: additional k' (optional).
-    if (extraEntropy != null && extraEntropy !== false) {
+    if (extraEntropy !== false) {
       // K = HMAC_K(V || 0x00 || int2octets(x) || bits2octets(h1) || k')
       // gen random bytes OR pass as-is
       const e = extraEntropy === true ? randomBytes(lengths.secretKey) : extraEntropy;
@@ -1557,7 +1577,7 @@ export function ecdsa(
       }
       return new Signature(r, normS, hasLargeRecoveryLifts ? undefined : recovery);
     }
-    return { seed, k2sig };
+    return { seed, k2sig, format };
   }
 
   /**
@@ -1578,10 +1598,30 @@ export function ecdsa(
     secretKey: TArg<Uint8Array>,
     opts: TArg<ECDSASignOpts> = {}
   ): TRet<Uint8Array> {
-    const { seed, k2sig } = prepSig(message, secretKey, opts); // Steps A, D of RFC6979 3.2.
+    const { seed, k2sig, format } = prepSig(message, secretKey, opts); // Steps A, D of RFC6979 3.2.
     const drbg = createHmacDrbg<Signature>(hash_.outputLen, Fn.BYTES, hmac);
     const sig = drbg(seed, k2sig); // Steps B, C, D, E, F, G
-    return sig.toBytes(opts.format);
+    return sig.toBytes(format);
+  }
+
+  // Lengths produced by the point codec, which may be custom. Includes the infinity encoding on
+  // curves that allow it, so it decodes and is then rejected instead of throwing.
+  let publicKeyLengths: number[] | undefined;
+  function getPublicKeyLengths(): number[] {
+    if (publicKeyLengths !== undefined) return publicKeyLengths;
+    const res: number[] = [];
+    const encodings = [
+      [Point.BASE, true],
+      [Point.BASE, false],
+      [Point.ZERO, true],
+    ] as const;
+    for (const [p, isCompressed] of encodings) {
+      try {
+        const len = p.toBytes(isCompressed).length;
+        if (!res.includes(len)) res.push(len);
+      } catch {}
+    }
+    return (publicKeyLengths = res);
   }
 
   /**
@@ -1605,10 +1645,16 @@ export function ecdsa(
   ): boolean {
     const { lowS, prehash, format } = validateSigOpts(opts, defaultSigOpts);
     publicKey = abytes(publicKey, undefined, 'publicKey');
+    // Wrong-length keys are misuse and throw; correctly sized keys that fail to decode return false.
+    const pubLens = getPublicKeyLengths();
+    if (!pubLens.includes(publicKey.length))
+      throw new RangeError(
+        `"publicKey" expected Uint8Array of length ${pubLens.join(' or ')}, got length=${publicKey.length}`
+      );
     message = validateMsgAndHash(message, prehash);
     if (!isBytes(signature as any)) {
       const end = signature instanceof Signature ? ', use sig.toBytes()' : '';
-      throw new Error('verify expects Uint8Array signature' + end);
+      throw new TypeError('verify expects Uint8Array signature' + end);
     }
     validateSigLength(signature, format); // execute this twice because we want loud error
     try {

@@ -13,11 +13,13 @@
 import {
   abytes,
   aInRange,
+  anumber,
   asafenumber,
   bitGet,
   bitLen,
   concatBytes,
   notImplemented,
+  _getOwnOption,
   validateObject,
   type TArg,
   type TRet,
@@ -81,7 +83,7 @@ export type Fp2Bls = mod.IField<Fp2> & {
   Fp: mod.IField<Fp>;
   /** Apply one Frobenius map. */
   frobeniusMap(num: Fp2, power: number): Fp2;
-  /** Build one field element from a raw bigint tuple. */
+  /** Build one field element from a raw bigint tuple with limbs in `0..p-1`. */
   fromBigTuple(num: BigintTuple): Fp2;
   /** Multiply by the curve `b` constant. */
   mulByB: (num: Fp2) => Fp2;
@@ -101,7 +103,7 @@ export type Fp6Bls = mod.IField<Fp6> & {
   Fp2: Fp2Bls;
   /** Apply one Frobenius map. */
   frobeniusMap(num: Fp6, power: number): Fp6;
-  /** Build one field element from a raw six-bigint tuple. */
+  /** Build one field element from a raw six-bigint tuple with limbs in `0..p-1`. */
   fromBigSix: (tuple: BigintSix) => Fp6;
   /** Multiply by a sparse `(0, b1, 0)` sextic element. */
   mul1(num: Fp6, b1: Fp2): Fp6;
@@ -119,7 +121,7 @@ export type Fp12Bls = mod.IField<Fp12> & {
   Fp6: Fp6Bls;
   /** Apply one Frobenius map. */
   frobeniusMap(num: Fp12, power: number): Fp12;
-  /** Build one field element from a raw twelve-bigint tuple. */
+  /** Build one field element from a raw twelve-bigint tuple with limbs in `0..p-1`. */
   fromBigTwelve: (t: BigintTwelve) => Fp12;
   /** Multiply by one quadratic-extension element. */
   mulByFp2(lhs: Fp12, rhs: Fp2): Fp12;
@@ -278,7 +280,7 @@ export type Tower12Opts = {
   ORDER: bigint;
   /** Bit length of the BLS parameter `x`. */
   X_LEN: number;
-  /** Prime-field non-residue used by the quadratic extension. */
+  /** Prime-field non-residue. The quadratic tower requires -1 and ORDER congruent to 3 mod 4. */
   NONRESIDUE?: Fp;
   /** Quadratic-extension non-residue used by the sextic tower. */
   FP2_NONRESIDUE: BigintTuple;
@@ -325,13 +327,16 @@ class _Field2 implements mod.IField<Fp2> {
       Fp2mulByB: Tower12Opts['Fp2mulByB'];
     }> = {}
   ) {
-    const { NONRESIDUE = BigInt(-1), FP2_NONRESIDUE, Fp2mulByB } = opts;
+    // Read options as own properties: Object.prototype pollution is ignored.
+    const NONRESIDUE = _getOwnOption(opts, 'NONRESIDUE') ?? BigInt(-1);
+    const FP2_NONRESIDUE = _getOwnOption(opts, 'FP2_NONRESIDUE');
+    const Fp2mulByB = _getOwnOption(opts, 'Fp2mulByB');
     const ORDER = Fp.ORDER;
     const FP2_ORDER = ORDER * ORDER;
     this.Fp = Fp;
     this.ORDER = FP2_ORDER;
     this.BITS = bitLen(FP2_ORDER);
-    this.BYTES = Math.ceil(bitLen(FP2_ORDER) / 8);
+    this.BYTES = 2 * Fp.BYTES;
     this.isLE = Fp.isLE;
     this.ZERO = this.create({ c0: Fp.ZERO, c1: Fp.ZERO });
     this.ONE = this.create({ c0: Fp.ONE, c1: Fp.ZERO });
@@ -340,6 +345,9 @@ class _Field2 implements mod.IField<Fp2> {
     // arithmetic below assumes `u^2 = -1`, and bytes are handled as two adjacent
     // `Fp` limbs (`fromBytes` / `toBytes` expect the shipped `2 * Fp.BYTES` layout).
     this.Fp_NONRESIDUE = Fp.create(NONRESIDUE);
+    // Multiplication, squaring and inversion specialize to u² = -1.
+    if (this.Fp_NONRESIDUE !== Fp.neg(Fp.ONE) || (ORDER & _3n) !== _3n)
+      throw new RangeError('invalid NONRESIDUE: expected -1 with ORDER % 4 = 3');
     this.Fp_div2 = Fp.div(Fp.ONE, _2n); // 1/2
     this.NONRESIDUE = this.create({ c0: FP2_NONRESIDUE![0], c1: FP2_NONRESIDUE![1] });
     // NOTE: no Fp2 FROBENIUS_COEFFICIENTS table: for the shipped `u² = -1` tower the coefficients
@@ -357,8 +365,10 @@ class _Field2 implements mod.IField<Fp2> {
     if (!Array.isArray(tuple) || tuple.length !== 2) throw new Error('invalid Fp2.fromBigTuple');
     const [c0, c1] = tuple;
     if (typeof c0 !== 'bigint' || typeof c1 !== 'bigint')
-      throw new Error('invalid Fp2.fromBigTuple');
-    return this.create({ c0, c1 });
+      throw new TypeError('invalid Fp2.fromBigTuple');
+    const value = { c0, c1 };
+    if (!this.isValid(value)) throw new RangeError('invalid Fp2.fromBigTuple: out of range');
+    return Object.freeze(value);
   }
   create(num: Fp2) {
     const { Fp } = this;
@@ -454,6 +464,18 @@ class _Field2 implements mod.IField<Fp2> {
     const { Fp } = this;
     // @ts-ignore
     return this.mul(lhs, typeof rhs === 'bigint' ? Fp.inv(Fp.create(rhs)) : this.inv(rhs));
+  }
+  /**
+   * Constant-time inverse with RFC 9380 inv0 semantics (0 maps to 0), for secret inputs.
+   * Uses the same norm identity as inv(), but inverts the norm with a fixed public exponent
+   * (a² + b²)^(p-2) in Fp instead of the variable-time Fp.inv. A 381-bit Fp power is much cheaper
+   * than raising the Fp2 element itself to p² - 2.
+   * @internal
+   */
+  _invCT({ c0: a, c1: b }: Fp2): Fp2 {
+    const { Fp } = this;
+    const factor = Fp.pow(Fp.create(a * a + b * b), Fp.ORDER - _2n);
+    return Object.freeze({ c0: Fp.mul(factor, Fp.create(a)), c1: Fp.mul(factor, Fp.create(-b)) });
   }
   inv({ c0: a, c1: b }: Fp2): Fp2 {
     // We wish to find the multiplicative inverse of a nonzero
@@ -1104,7 +1126,7 @@ const _FROBENIUS_COEFFICIENTS_12 = new WeakMap<_Field12, readonly Fp2[]>();
  * ```ts
  * import { tower12, type Fp2, type Fp12 } from '@noble/curves/abstract/tower.js';
  * const fields = tower12({
- *   ORDER: 17n,
+ *   ORDER: 19n,
  *   X_LEN: 4,
  *   FP2_NONRESIDUE: [1n, 1n],
  *   Fp2mulByB: (num: Fp2) => num,
@@ -1130,8 +1152,8 @@ export function tower12(opts: TArg<Tower12Opts>): TRet<{
     },
     { NONRESIDUE: 'bigint' }
   );
-  asafenumber(opts.X_LEN, 'X_LEN');
-  if (opts.X_LEN < 1) throw new Error('invalid X_LEN');
+  anumber(opts.X_LEN, 'X_LEN');
+  if (opts.X_LEN < 1) throw new RangeError('invalid X_LEN');
   const nonresidue = opts.FP2_NONRESIDUE as bigint[];
   if (!Array.isArray(nonresidue) || nonresidue.length !== 2)
     throw new Error('invalid FP2_NONRESIDUE');

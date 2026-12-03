@@ -15,6 +15,7 @@ import type {
 } from '../src/abstract/frost.ts';
 import { createFROST } from '../src/abstract/frost.ts';
 import * as mod from '../src/abstract/modular.ts';
+import { bls12_381 } from '../src/bls12-381.ts';
 import {
   ED25519_TORSION_SUBGROUP,
   ed25519,
@@ -197,6 +198,34 @@ it('createFROST rejects opts without a usable Point constructor', () => {
   );
 });
 
+it('DKG round2 checks the agreed roster before returning shares', () => {
+  const frost = p256_FROST;
+  const signers = { min: 2, max: 2 };
+  const aliceId = frost.Identifier.fromNumber(1);
+  const bobId = frost.Identifier.derive('bob@example.com');
+  const carolId = frost.Identifier.fromNumber(3);
+  const alice = frost.DKG.round1(aliceId, signers);
+  const bob = frost.DKG.round1(bobId, signers);
+  const others = [bob.public];
+  const original = structuredClone(alice.secret);
+  throws(() => frost.DKG.round2(alice.secret, others, [aliceId]), /identifiers should be array/);
+  throws(() => frost.DKG.round2(alice.secret, others, [aliceId, aliceId]), /duplicated id/);
+  throws(() => frost.DKG.round2(alice.secret, others, [bobId, carolId]), /local participant/);
+  throws(() => frost.DKG.round2(alice.secret, others, [aliceId, carolId]), /outside roster/);
+  throws(() => frost.DKG.round2(alice.secret, others, [aliceId]), RangeError);
+  throws(() => frost.DKG.round2(alice.secret, others, [aliceId, aliceId]), RangeError);
+  throws(() => frost.DKG.round2(alice.secret, others, [bobId, carolId]), RangeError);
+  throws(() => frost.DKG.round2(alice.secret, others, [aliceId, carolId]), RangeError);
+  throws(() => frost.DKG.round2(alice.secret, others, 'x' as never), TypeError);
+  eql(alice.secret, original);
+
+  const round2 = frost.DKG.round2(alice.secret, others, [aliceId, bobId]);
+  eql(Object.keys(round2), [bobId]);
+  throws(() => frost.DKG.round2(alice.secret, others, [aliceId, carolId]), /outside roster/);
+  eql(frost.DKG.round2(alice.secret, others, [bobId, aliceId]), round2);
+  eql(frost.DKG.round2(alice.secret, others), round2);
+});
+
 it('DKG binds round3 to an owned authenticated round1 transcript', () => {
   const frost = p256_FROST;
   const signers = { min: 2, max: 2 };
@@ -327,8 +356,12 @@ it('DKG round3 rejects object-prototype identifiers without mutating built-ins',
       const peerRound2 = frost.DKG.round2(peer.secret, [victim.public]);
       const genuine = peerRound2[victim.public.identifier];
       throws(() => frost.DKG.round3(victim.secret, [peer.public], [{ ...genuine, identifier }]));
-      eql(Object.hasOwn(Object.prototype, 'signingShare'), false, identifier);
-      eql(Object.hasOwn(Object, 'signingShare'), false, identifier);
+      eql(
+        Object.prototype.hasOwnProperty.call(Object.prototype, 'signingShare'),
+        false,
+        identifier
+      );
+      eql(Object.prototype.hasOwnProperty.call(Object, 'signingShare'), false, identifier);
 
       // A rejected package leaves the local session retryable with the genuine package.
       const installed = frost.DKG.round3(victim.secret, [peer.public], [genuine]);
@@ -353,7 +386,7 @@ it('Taproot FROST tweaking ignores inherited verifying-share entries', () => {
     const secret = schnorr_FROST.utils.Fn.toBytes(1n);
     const deal = schnorr_FROST.trustedDealer({ min: 2, max: 2 }, undefined, secret);
     const tweaked = secpTEST.frostTweakPublic(deal.public, new Uint8Array(0));
-    eql(Object.hasOwn(tweaked.verifyingShares, inherited), false);
+    eql(Object.prototype.hasOwnProperty.call(tweaked.verifyingShares, inherited), false);
   } finally {
     if (descriptor === undefined) delete (Object.prototype as Record<string, unknown>)[inherited];
     else Object.defineProperty(Object.prototype, inherited, descriptor);
@@ -394,19 +427,23 @@ describe('createFROST', () => {
     );
     const msg = Uint8Array.of(1, 2, 3);
     const publicKey = ed25519.Point.BASE.toBytes();
+    const sig = frost.sign(msg, ed25519.Point.Fn.toBytes(1n));
+    eql(frost.verify(sig, msg, publicKey), true);
     eql(frost.verify(forged, msg, publicKey), false, 'forgery rejected before mutation');
 
     opts.challenge = () => 0n;
     adjustTx.decode = () => {
       throw new Error('mutated decoder used');
     };
+    eql(frost.verify(sig, msg, publicKey), true);
     eql(frost.verify(forged, msg, publicKey), false, 'factory policy remains unchanged');
   });
   it('verify enforces mandatory point checks even with optional hooks', () => {
     const { frost, msg } = create();
     const forged = concatBytes(ed25519.Point.BASE.toBytes(), ed25519.Point.Fn.toBytes(1n));
+    // Correctly sized keys that fail the mandatory checks are invalid, not misuse (R5).
     for (const encoded of ED25519_TORSION_SUBGROUP) {
-      throws(() => frost.verify(forged, msg, hexToBytes(encoded)));
+      eql(frost.verify(forged, msg, hexToBytes(encoded)), false);
     }
     const permissive = createFROST({
       name: 'TRACE',
@@ -415,7 +452,7 @@ describe('createFROST', () => {
       H2: '',
       validatePoint: () => {},
     });
-    throws(() => permissive.verify(forged, msg, new Uint8Array(32)), /prime-order subgroup/);
+    eql(permissive.verify(forged, msg, new Uint8Array(32)), false);
 
     const customParser = createFROST({
       name: 'TRACE',
@@ -427,10 +464,16 @@ describe('createFROST', () => {
         if (point.equals(ed25519.Point.BASE)) throw new Error('suite point policy');
       },
     });
+    const baseSig = customParser.sign(msg, ed25519.Point.Fn.toBytes(1n));
+    eql(customParser.verify(baseSig, msg, ed25519.Point.BASE.toBytes()), false);
+    const twoSig = customParser.sign(msg, ed25519.Point.Fn.toBytes(2n));
+    eql(customParser.verify(twoSig, msg, ed25519.Point.BASE.multiply(2n).toBytes()), true);
+    // Misuse still throws: wrong signature length and wrong argument types.
     throws(
       () => customParser.verify(new Uint8Array(), msg, ed25519.Point.BASE.toBytes()),
-      /suite point policy/
+      RangeError
     );
+    throws(() => customParser.verify(baseSig, msg, 'x' as never), TypeError);
 
     const offCurve = p256.Point.fromAffine({ x: 1n, y: 1n });
     eql(offCurve.is0(), false);
@@ -441,10 +484,9 @@ describe('createFROST', () => {
       hash: sha512,
       parsePublicKey: () => offCurve,
     });
-    throws(
-      () => offCurveParser.verify(new Uint8Array(), msg, new Uint8Array()),
-      /equation left != right/
-    );
+    const p256Sig = offCurveParser.sign(msg, p256.Point.Fn.toBytes(1n));
+    eql(offCurveParser.verify(p256Sig, msg, new Uint8Array()), false);
+    throws(() => offCurveParser.verify(new Uint8Array(), msg, new Uint8Array()), RangeError);
   });
   it('aggregate passes unadjusted public package to verifyShare attribution', () => {
     const adjusted = new WeakSet<object>();
@@ -482,6 +524,21 @@ describe('createFROST', () => {
       () => frost.aggregate(publicKey, commitmentList, msg, sigShares),
       (err: any) => err.message === 'aggregation failed' && err.cheaters.includes(ids[0])
     );
+  });
+  it('JSDoc example suite produces RFC 8032 compatible ed25519 signatures', () => {
+    // Same construction as the createFROST() JSDoc example. RFC 9591 Section 6.1 defines
+    // the Ed25519 challenge hash without a context prefix, so the name-derived H2 default
+    // would make the suite's signatures invalid under every other Ed25519 verifier.
+    const frost = createFROST({
+      name: 'FROST-ED25519-SHA512-v1',
+      Point: ed25519.Point,
+      hash: sha512,
+      H2: '',
+    });
+    const msg = new Uint8Array([1, 2, 3]);
+    const { sig, groupPk } = fullSign(frost, msg);
+    eql(ed25519_FROST.verify(sig, msg, groupPk), true);
+    eql(ed25519.verify(sig, msg, groupPk, { zip215: false }), true);
   });
 });
 
@@ -554,6 +611,72 @@ const createSession = (frost: FROST, identifiers?: string[]) => {
     commitmentList,
   };
 };
+it('FROST verify and verifyShare throw on misuse and return false on undecodable inputs', () => {
+  for (const frost of [ed25519_FROST, p256_FROST, schnorr_FROST, ristretto255_FROST]) {
+    const { publicKey, secretShares, ids, msg, secretNonces, commitmentList } =
+      createSession(frost);
+    const id = ids[0];
+    const share = frost.signShare(
+      secretShares[id],
+      publicKey,
+      secretNonces[id],
+      commitmentList,
+      msg
+    );
+    eql(frost.verifyShare(publicKey, commitmentList, msg, id, share), true);
+    const ffs = (len: number) => new Uint8Array(len).fill(0xff);
+    const vs = publicKey.verifyingShares[id];
+    const badPub = {
+      ...publicKey,
+      verifyingShares: { ...publicKey.verifyingShares, [id]: ffs(vs.length) },
+    };
+    eql(frost.verifyShare(badPub, commitmentList, msg, id, share), false);
+    eql(frost.verifyShare(publicKey, commitmentList, msg, id, ffs(share.length)), false);
+    const shortPub = {
+      ...publicKey,
+      verifyingShares: { ...publicKey.verifyingShares, [id]: vs.subarray(1) },
+    };
+    throws(() => frost.verifyShare(shortPub, commitmentList, msg, id, share), RangeError);
+    throws(
+      () => frost.verifyShare(publicKey, commitmentList, msg, id, share.subarray(1)),
+      RangeError
+    );
+    throws(() => frost.verifyShare(publicKey, commitmentList, 'm' as never, id, share), TypeError);
+
+    const secret = frost.utils.Fn.toBytes(5n);
+    const deal = frost.trustedDealer({ min: 2, max: 2 }, undefined, secret);
+    const pk = deal.public.commitments[0];
+    const sig = frost.sign(msg, secret);
+    eql(frost.verify(sig, msg, pk), true);
+    eql(frost.verify(ffs(sig.length), msg, pk), false);
+    const badZ = sig.slice();
+    badZ.fill(0xff, sig.length - 32);
+    eql(frost.verify(badZ, msg, pk), false);
+    eql(frost.verify(sig, msg, ffs(pk.length)), false);
+    throws(() => frost.verify(sig.subarray(1), msg, pk), RangeError);
+    throws(() => frost.verify(sig, msg, ffs(pk.length + 1)), RangeError);
+    throws(() => frost.verify('00' as never, msg, pk), TypeError);
+    throws(() => frost.verify(sig, 'm' as never, pk), TypeError);
+    throws(() => frost.verify(sig, msg, '00' as never), TypeError);
+  }
+  // Taproot also accepts x-only group keys.
+  const secret = schnorr_FROST.utils.Fn.toBytes(5n);
+  const sig = schnorr_FROST.sign(Uint8Array.of(1), secret);
+  const xOnly = schnorr_FROST
+    .trustedDealer({ min: 2, max: 2 }, undefined, secret)
+    .public.commitments[0].subarray(1);
+  eql(schnorr_FROST.verify(sig, Uint8Array.of(1), xOnly), true);
+  eql(schnorr_FROST.verify(sig, Uint8Array.of(1), new Uint8Array(32).fill(0xff)), false);
+  throws(() => schnorr_FROST.verify(sig, Uint8Array.of(1), new Uint8Array(31)), RangeError);
+});
+
+it('FROST signer counts are non-negative integers', () => {
+  for (const bad of [-1, 1.5, NaN, 1, 0])
+    throws(() => ed25519_FROST.trustedDealer({ min: bad, max: 3 }), RangeError);
+  throws(() => ed25519_FROST.trustedDealer({ min: '2' as never, max: 3 }), TypeError);
+  throws(() => ed25519_FROST.trustedDealer({ min: 3, max: 2 }), RangeError);
+});
+
 const fullSign = (frost: FROST, msg: Uint8Array) => {
   const { publicKey, secretShares, ids, secretNonces, commitmentList } = createSession(frost);
   const sigShares: Record<string, Uint8Array> = {};
@@ -568,6 +691,56 @@ const fullSign = (frost: FROST, msg: Uint8Array) => {
   const sig = frost.aggregate(publicKey, commitmentList, msg, sigShares);
   return { sig, groupPk: publicKey.commitments[0] };
 };
+
+it('FROST round two snapshots commitments, message and shares', () => {
+  let onPoint: (() => void) | undefined;
+  const frost = createFROST({
+    name: 'FROST-ED25519-SHA512-v1',
+    Point: ed25519.Point,
+    hash: sha512,
+    H2: '',
+    validatePoint() {
+      const callback = onPoint;
+      onPoint = undefined;
+      callback?.();
+    },
+  });
+  const { publicKey, secretShares, ids, msg, secretNonces, commitmentList } = createSession(frost);
+  const run = <T>(
+    fn: (list: NonceCommitments[], input: Uint8Array) => T,
+    extra?: () => void
+  ): T => {
+    const list = commitmentList.map((item) => ({ ...item, hiding: item.hiding.slice() }));
+    const input = msg.slice();
+    onPoint = () => {
+      list[0].hiding.fill(0);
+      input.fill(0);
+      extra?.();
+    };
+    return fn(list, input);
+  };
+  const shares = Object.fromEntries(
+    ids.map((id) => [
+      id,
+      run((list, input) =>
+        frost.signShare(secretShares[id], publicKey, secretNonces[id], list, input)
+      ),
+    ])
+  );
+  for (const id of ids)
+    eql(
+      run((list, input) => frost.verifyShare(publicKey, list, input, id, shares[id])),
+      true
+    );
+  const expected = frost.aggregate(publicKey, commitmentList, msg, shares);
+  eql(
+    run(
+      (list, input) => frost.aggregate(publicKey, list, input, shares),
+      () => shares[ids[0]].fill(0)
+    ),
+    expected
+  );
+});
 
 it('FROST rejects inherited participant entries in public and signature-share maps', () => {
   const frost = ed25519_FROST;
@@ -621,10 +794,52 @@ it('verify rejects re-encoded signatures (weierstrass uncompressed R)', () => {
     eql(frost.verify(sig, msg, groupPk), true);
     const bad = concatBytes(fromBytes(sig.subarray(0, 33)).toBytes(false), sig.subarray(33));
     eql(bad.length, 97);
-    throws(() => frost.verify(bad, msg, groupPk));
+    throws(() => frost.verify(bad, msg, groupPk), RangeError);
   };
   check(secp256k1_FROST, (b) => secp256k1.Point.fromBytes(b));
   check(p256_FROST, (b) => p256.Point.fromBytes(b));
+});
+
+it('FROST key packages require compressed points before Taproot normalization', () => {
+  const frost = schnorr_FROST;
+  const Fn = secp256k1.Point.Fn;
+  const ids = ['alice', 'bob'].map((name) => frost.Identifier.derive(name));
+  const deal = frost.trustedDealer({ min: 2, max: 2 }, ids, Fn.toBytes(6n));
+  const pub = deal.public;
+  const GPK = secp256k1.Point.fromBytes(pub.commitments[0]);
+  eql(GPK.hasEvenY(), false);
+  const uncompressed = { ...pub, commitments: [GPK.toBytes(false), ...pub.commitments.slice(1)] };
+  const rounds = ids.map((id) => frost.commit(deal.secretShares[id]));
+  const commitments = rounds.map((r) => r.commitments);
+  const msg = Uint8Array.of(1, 2, 3);
+  throws(
+    () =>
+      frost.signShare(deal.secretShares[ids[0]], uncompressed, rounds[0].nonces, commitments, msg),
+    /point/
+  );
+  const share = frost.signShare(deal.secretShares[ids[0]], pub, rounds[0].nonces, commitments, msg);
+  eql(frost.verifyShare(pub, commitments, msg, ids[0], share), true);
+});
+
+it('FROST verification rejects invalid signature contents and attributes invalid shares', () => {
+  const Point = bls12_381.G1.Point;
+  const Fn = Point.Fn;
+  const frost = createFROST({ name: 'FROST-BLS-test', Point, hash: sha512 });
+  const { publicKey, ids, msg, commitmentList } = createSession(frost);
+  const key = publicKey.commitments[0];
+  const badScalar = (Fn.isLE ? numberToBytesLE : numberToBytesBE)(Fn.ORDER, Fn.BYTES);
+  const validPoint = Point.BASE.toBytes();
+  eql(frost.verify(concatBytes(validPoint, badScalar), msg, key), false);
+  eql(frost.verify(new Uint8Array(validPoint.length + Fn.BYTES), msg, key), false);
+  eql(frost.verifyShare(publicKey, commitmentList, msg, ids[0], badScalar), false);
+  const sigShares = { [ids[0]]: badScalar, [ids[1]]: new Uint8Array(0) };
+  throws(
+    () => frost.aggregate(publicKey, commitmentList, msg, sigShares),
+    (err: { cheaters?: string[] }) => {
+      eql(err.cheaters, ids);
+      return true;
+    }
+  );
 });
 
 describe('FROST (RFC 9591)', () => {
@@ -754,9 +969,10 @@ describe('FROST (RFC 9591)', () => {
         const aliceRound1Received = [bob.round1.public, carol.round1.public];
         const bobRound1Received = [alice.round1.public, carol.round1.public];
         const carolRound1Received = [bob.round1.public, alice.round1.public];
-        alice.round2 = frost.DKG.round2(alice.round1.secret, aliceRound1Received);
-        bob.round2 = frost.DKG.round2(bob.round1.secret, bobRound1Received);
-        carol.round2 = frost.DKG.round2(carol.round1.secret, carolRound1Received);
+        const roster = [alice.id, bob.id, carol.id];
+        alice.round2 = frost.DKG.round2(alice.round1.secret, aliceRound1Received, roster);
+        bob.round2 = frost.DKG.round2(bob.round1.secret, bobRound1Received, roster);
+        carol.round2 = frost.DKG.round2(carol.round1.secret, carolRound1Received, roster);
         // Now each sends information about round2 to others
         const aliceRound2Received = [bob.round2[alice.id], carol.round2[alice.id]];
         const bobRound2Received = [alice.round2[bob.id], carol.round2[bob.id]];

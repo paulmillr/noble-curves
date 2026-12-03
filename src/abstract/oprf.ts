@@ -60,6 +60,7 @@ import {
   copyBytes,
   numberToBytesBE,
   randomBytes,
+  _getOwnOption,
   validateObject,
   type TArg,
   type TRet,
@@ -441,11 +442,12 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): TRe
   });
   // Cheap constructor-surface sanity check only: this verifies the generic static hooks/fields that
   // OPRF consumes, but it does not certify point semantics like BASE/ZERO correctness.
-  validatePointCons(opts.Point);
-  const { name, Point, hash, hashToGroup: hashToGroupHook, hashToScalar } = opts;
+  const Point = _getOwnOption(opts, 'Point');
+  validatePointCons(Point);
+  const { name, hash, hashToGroup: hashToGroupHook, hashToScalar } = opts;
   const { Fn } = Point;
-  // POPRF evaluates with 1 / (skS + m), where skS is the long-term server secret. Use a
-  // public-exponent Fermat inversion instead of Fn.inv's input-dependent Euclidean loop.
+  // POPRF's server scalar and each client's blinding scalar are secret. Invert them
+  // using a public exponent to avoid the input-dependent Euclidean loop.
   const invertSecret = (value: bigint) => invertCt(value, Fn.ORDER);
 
   const hashToGroup = (msg: TArg<Uint8Array>, ctx: TArg<Uint8Array>) =>
@@ -588,11 +590,14 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): TRe
     }
     throw new Error('Cannot derive key');
   }
+  const pointLength = Point.BASE.toBytes().length;
   const wirePoint = (label: string, bytes: TArg<Uint8Array>) => {
     const point = Point.fromBytes(bytes);
     // RFC 9497 §3.3 says applications MUST reject group-identity Elements received over the wire
     // after deserialization, even if the suite decoder itself accepts the identity encoding.
     if (point.equals(Point.ZERO)) throw new Error(label + ' point at infinity');
+    // RFC 9497 suites use the fixed-length SerializeElement encoding.
+    if (bytes.length !== pointLength) throw new RangeError(label + ' point encoding');
     return point;
   };
   function blind(
@@ -637,7 +642,7 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): TRe
       input = inputBytes('input', input);
       const blind = Fn.fromBytes(blindBytes);
       const evalPoint = wirePoint('evaluated', evaluatedBytes);
-      const unblinded = evalPoint.multiply(Fn.inv(blind)).toBytes();
+      const unblinded = evalPoint.multiply(invertSecret(blind)).toBytes();
       return hashInput(input, unblinded);
     },
     evaluate: (secretKey: TArg<ScalarBytes>, input: TArg<Bytes>) =>
@@ -687,7 +692,7 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): TRe
       return items.map((i, j) => {
         const input = inputBytes('input', i.input);
         const blind = Fn.fromBytes(i.blind);
-        const unblinded = evalPoints[j].multiply(Fn.inv(blind)).toBytes();
+        const unblinded = evalPoints[j].multiply(invertSecret(blind)).toBytes();
         return hashInput(input, unblinded);
       }) as TRet<Bytes[]>;
     },
@@ -774,7 +779,7 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): TRe
         );
         return items.map((i, j) => {
           const blind = Fn.fromBytes(i.blind);
-          const point = evalPoints[j].multiply(Fn.inv(blind)).toBytes();
+          const point = evalPoints[j].multiply(invertSecret(blind)).toBytes();
           return hashInput(inputs[j], info, point);
         }) as TRet<Bytes[]>;
       },

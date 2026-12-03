@@ -8,6 +8,8 @@ import {
   aarray,
   abool,
   afunction,
+  anumber,
+  _getOwnOption,
   aobject,
   bitLen,
   bitMask,
@@ -326,8 +328,9 @@ export function normalizeZ<P extends CurvePoint<any, P>, PC extends CurvePointCo
 }
 
 function validateW(W: number, bits: number, min: number = 1) {
-  if (!Number.isSafeInteger(W) || W < min || W > bits)
-    throw new Error('invalid window size, expected [' + min + '..' + bits + '], got W=' + W);
+  anumber(W, 'windowSize');
+  if (W < min || W > bits)
+    throw new RangeError('invalid window size, expected [' + min + '..' + bits + '], got W=' + W);
 }
 
 // Rough per-point heap estimate for the {@link TABLE_BYTES_MAX} cap: up to 4 projective/extended
@@ -336,7 +339,7 @@ function validateW(W: number, bits: number, min: number = 1) {
 function validateTableBytes(numPoints: number, fpBytes: number): void {
   const bytes = numPoints * (4 * fpBytes + 128);
   if (bytes > TABLE_BYTES_MAX)
-    throw new Error(
+    throw new RangeError(
       'invalid window size: table would need ~' +
         Math.ceil(bytes / 2 ** 20) +
         ' MiB, max ' +
@@ -918,11 +921,11 @@ export function pippenger<P extends CurvePoint<any, P>, PC extends CurvePointCon
  *
  * Not constant-time (zero digits are skipped): public inputs only.
  * @param c - Curve Point constructor
- * @param points - array of L curve points, captured by the returned closure
+ * @param points - array of L curve points used to build the tables at construction
  * @param windowSize - window width W in bits, from 2 to Fn.BITS; also capped so the
  *   per-closure tables stay under ~2 GiB
  * @returns Function which multiplies points with scalars. The closure accepts at most
- *   `points.length` scalars, and omitted trailing scalars are treated as zero.
+ *   L scalars even if the caller later resizes the array. Omitted trailing scalars count as zero.
  * @throws If the point set or precompute window is invalid. {@link Error}
  * @example
  * Interleaved wNAF multi-scalar multiplication (MSM, Pa + Qb + Rc + ...).
@@ -948,7 +951,7 @@ export function interleavedMSMUnsafe<P extends CurvePoint<any, P>, PC extends Cu
   const tables = points.map((p) => oddMultiples(p, 2 ** (windowSize - 2)));
   return (scalars: bigint[]): P => {
     validateMSMScalars(scalars, fieldN);
-    if (scalars.length > points.length)
+    if (scalars.length > tables.length)
       throw new Error('array of scalars must not be larger than array of points');
     return wnafWalk(
       c.ZERO,
@@ -1037,20 +1040,24 @@ export function createCurveFields<T>(
   if (!CURVE || typeof CURVE !== 'object') throw new Error(`expected valid ${type} CURVE object`);
   // Validate before reading Fp/Fn so explicit null fails with an options-object error.
   validateObject(curveOpts);
+  const _b: 'b' | 'd' = type === 'weierstrass' ? 'b' : 'd';
+  // Snapshot only own CURVE params: inherited Object.prototype keys (pollution) are ignored and
+  // keys inherited from other prototypes are rejected.
+  const own: any = {};
+  for (const p of ['p', 'n', 'h', 'Gx', 'Gy', 'a', _b] as const) {
+    const val = _getOwnOption(CURVE as any, p);
+    if (val !== undefined) own[p] = val;
+  }
   for (const p of ['p', 'n', 'h'] as const) {
-    const val = CURVE[p];
+    const val = own[p];
     if (!(isPosBig(val) && val !== _0n)) throw new Error(`CURVE.${p} must be positive bigint`);
   }
-  const Fp = createField(CURVE.p, curveOpts.Fp, FpFnLE);
-  const Fn = createField(CURVE.n, curveOpts.Fn, FpFnLE);
-  const _b: 'b' | 'd' = type === 'weierstrass' ? 'b' : 'd';
-  const params = ['Gx', 'Gy', 'a', _b] as const;
-  for (const p of params) {
-    // @ts-ignore
-    if (!Fp.isValid(CURVE[p]))
-      throw new Error(`CURVE.${p} must be valid field element of CURVE.Fp`);
+  const Fp = createField(own.p, _getOwnOption(curveOpts, 'Fp'), FpFnLE);
+  const Fn = createField(own.n, _getOwnOption(curveOpts, 'Fn'), FpFnLE);
+  for (const p of ['Gx', 'Gy', 'a', _b] as const) {
+    if (!Fp.isValid(own[p])) throw new Error(`CURVE.${p} must be valid field element of CURVE.Fp`);
   }
-  CURVE = Object.freeze(Object.assign({}, CURVE));
+  CURVE = Object.freeze({ ...CURVE, ...own });
   return { CURVE, Fp, Fn } as TRet<FpFn<T> & { CURVE: ValidCurveParams<T> }>;
 }
 

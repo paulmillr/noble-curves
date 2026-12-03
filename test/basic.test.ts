@@ -1,8 +1,8 @@
-import { sha256 } from '@noble/hashes/sha2.js';
+import { sha256, sha512 } from '@noble/hashes/sha2.js';
 import { describe, it } from '@paulmillr/jsbt/test.js';
 import { deepStrictEqual as eql, notDeepStrictEqual, throws } from 'node:assert';
 import { normalizeZ, ScalarMultiplier } from '../src/abstract/curve.ts';
-import { edwards } from '../src/abstract/edwards.ts';
+import { eddsa, edwards } from '../src/abstract/edwards.ts';
 import { Field } from '../src/abstract/modular.ts';
 import { montgomery } from '../src/abstract/montgomery.ts';
 import { tower12, __TEST as towerTest } from '../src/abstract/tower.ts';
@@ -10,6 +10,7 @@ import { ecdsa, weierstrass } from '../src/abstract/weierstrass.ts';
 import { bls12_381 } from '../src/bls12-381.ts';
 import { bn254 } from '../src/bn254.ts';
 import { ed25519, x25519 } from '../src/ed25519.ts';
+import { ed448 } from '../src/ed448.ts';
 import { p256 } from '../src/nist.ts';
 import { secp256k1 } from '../src/secp256k1.ts';
 import { jsonGZ } from './utils.ts';
@@ -384,6 +385,25 @@ describe('createCurve', () => {
     throws(() => Point.BASE.assertValidity(), /ZERO/);
   });
 
+  it('rejects edwards fields which cannot hold RFC 8032 encodings', () => {
+    // RFC 8032 section 3 needs 2^(b-1) > p: 448-bit p in default 56-byte Fp leaves no bit for the
+    // sign of x, so toBytes() would map distinct points to the same bytes.
+    const { Fp, Fn } = ed448.Point;
+    throws(() => edwards(ed448.Point.CURVE()), /spare top bit/, 'no room for x sign bit');
+    const Wide = edwards(ed448.Point.CURVE(), { Fp, Fn });
+    const P = Wide.BASE.double();
+    eql(P.y >> 447n, 1n, 'y uses all 448 bits');
+    eql(Wide.fromBytes(P.toBytes()).equals(P), true, '57-byte Fp round-trips');
+    // Point and signature decoders always parse little-endian.
+    const curve = ed25519.Point.CURVE();
+    throws(() => edwards(curve, { FpFnLE: false }), /Fp must be little-endian/);
+    throws(() => edwards(curve, { Fp: Field(curve.p) }), /Fp must be little-endian/);
+    throws(() => eddsa(edwards(curve, { Fn: Field(curve.n) }), sha512), /Fn must be little-endian/);
+    throws(() => edwards(curve, { FpFnLE: false }), RangeError);
+    throws(() => edwards(curve, { FpFnLE: 1 as never }), TypeError);
+    throws(() => edwards(curve, null as never), TypeError);
+  });
+
   it('rejects invalid generator and config inputs without breaking valid constructor smoke cases', () => {
     const montgomeryBase = {
       adjustScalarBytes: (bytes: Uint8Array) => bytes,
@@ -404,11 +424,22 @@ describe('createCurve', () => {
     const small = { p: 5n, n: 257n, h: 1n, a: 0n, b: 1n, Gx: 0n, Gy: 1n };
 
     const Point = weierstrass(small, { allowInfinityPoint: true });
-    // Only the canonical (0, 1, 0) representative of infinity is accepted.
+    // Invalid projective coordinates can compare equal to infinity.
     throws(() => new Point(1n, 1n, 0n).assertValidity(), /ZERO|infinity|point/i);
     eql(Point.ZERO.toBytes(), Uint8Array.of(0));
     eql(Point.ZERO.toBytes(false), Uint8Array.of(0));
     eql(Point.fromBytes(Uint8Array.of(0)).is0(), true);
+
+    // b=0 curves have the 2-torsion point (0, 0): its SEC 1 encodings must not decode as infinity.
+    const PointB0 = weierstrass(
+      { p: 11n, n: 3n, h: 4n, a: 1n, b: 0n, Gx: 5n, Gy: 3n },
+      { allowInfinityPoint: true }
+    );
+    eql(PointB0.fromHex('00').is0(), true);
+    eql(PointB0.fromHex(PointB0.BASE.toHex()).equals(PointB0.BASE), true);
+    eql(PointB0.fromHex(PointB0.BASE.toHex(false)).equals(PointB0.BASE), true);
+    for (const hex of ['0200', '0300', '040000'])
+      throws(() => PointB0.fromHex(hex), /bad point: y=0/);
 
     // Without the opt-in, infinity has no byte encoding at all, which is what keeps
     // fromBytes() usable as a strict key boundary.
@@ -538,6 +569,25 @@ describe('extension fields', () => {
     );
   });
 
+  it('BYTES matches toBytes() and fromBytes() when p² fits in 2 * Fp.BYTES - 1 bytes', () => {
+    const { Fp, Fp2, Fp6, Fp12 } = tower12({
+      ORDER: 7n, // 3 bits: Fp.BYTES = 1, and p² = 49 also fits one byte
+      X_LEN: 4,
+      FP2_NONRESIDUE: [2n, 1n],
+      Fp2mulByB: (num) => num,
+      Fp12finalExponentiate: (num) => num,
+    });
+    eql(
+      { Fp: Fp.BYTES, Fp2: Fp2.BYTES, Fp6: Fp6.BYTES, Fp12: Fp12.BYTES },
+      { Fp: 1, Fp2: 2, Fp6: 6, Fp12: 12 }
+    );
+    const x = Fp12.fromBigTwelve([1n, 2n, 3n, 4n, 5n, 6n, 0n, 1n, 2n, 3n, 4n, 5n]);
+    eql(Fp2.fromBytes(Fp2.toBytes(x.c0.c1)), x.c0.c1);
+    eql(Fp6.fromBytes(Fp6.toBytes(x.c1)), x.c1);
+    eql(Fp12.fromBytes(Fp12.toBytes(x)), x);
+    eql(Fp12.toBytes(x).length, Fp12.BYTES);
+  });
+
   it('calcFrobeniusCoefficients rejects invalid parameters', () => {
     throws(() => towerTest.calcFrobeniusCoefficients(Field(19n), 3n, 19n, 6, 1, 4));
 
@@ -623,7 +673,10 @@ describe('extension fields', () => {
   it('tower tuple constructors and config reject sparse or invalid inputs eagerly', () => {
     const bad2 = [1n];
     bad2.length = 2;
-    throws(() => bn254.fields.Fp2.fromBigTuple(bad2 as bigint[]));
+    throws(() => bn254.fields.Fp2.fromBigTuple(bad2 as bigint[]), TypeError);
+    const p = bn254.fields.Fp.ORDER;
+    throws(() => bn254.fields.Fp2.fromBigTuple([p, 0n]), RangeError);
+    throws(() => bn254.fields.Fp2.fromBigTuple([0n, -1n]), RangeError);
     const bad6 = [1n];
     bad6.length = 6;
     throws(() => bn254.fields.Fp6.fromBigSix(bad6 as bigint[]));
@@ -644,6 +697,26 @@ describe('extension fields', () => {
         }),
       /FP2_NONRESIDUE/
     );
+    // Fp2 arithmetic hardcodes u² = -1: reject other non-residues and primes where -1 is a square
+    for (const [ORDER, NONRESIDUE] of [
+      [13n, -5n],
+      [19n, -5n],
+      [17n, -1n],
+      [17n, undefined],
+    ] as const) {
+      throws(
+        () =>
+          tower12({
+            ORDER,
+            X_LEN: 4,
+            NONRESIDUE,
+            FP2_NONRESIDUE: [1n, 1n],
+            Fp2mulByB: (num) => num,
+            Fp12finalExponentiate: (num) => num,
+          }),
+        /invalid NONRESIDUE/
+      );
+    }
     for (const X_LEN of [0, -1, 1.5, Number.NaN]) {
       throws(
         () =>

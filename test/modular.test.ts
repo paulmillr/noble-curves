@@ -773,6 +773,34 @@ describe('guard cases', () => {
     throws(() => FpPad.fromBytes(new Uint8Array([])));
   });
 
+  it('Field.fromBytes rejects non-boolean skipValidation', () => {
+    const Fp = Field(17n);
+    const big = Uint8Array.of(18); // >= ORDER
+    throws(() => Fp.fromBytes(big));
+    throws(() => Fp.fromBytes(big, undefined));
+    throws(() => Fp.fromBytes(big, false));
+    eql(Fp.fromBytes(big, true), 18n);
+    for (const v of [0, 1, '', 'false', null, {}, []])
+      throws(() => Fp.fromBytes(big, v as any), TypeError);
+    // `map` passes the array index as second argument: must throw, not skip the range check
+    throws(() => [Uint8Array.of(1), big].map(Fp.fromBytes as any, Fp), TypeError);
+  });
+
+  it('Field rejects inherited options that change byte decoding', () => {
+    throws(() => Field(17n, Object.create({ modFromBytes: true })), /expected own property/);
+    eql(Field(17n, { modFromBytes: true }).fromBytes(Uint8Array.of(18)), 1n);
+  });
+
+  it('Field rejects null and non-object options', () => {
+    eql(Field(17n, undefined).ORDER, 17n);
+    for (const v of [null, 'x', 5, true, []]) throws(() => Field(17n, v as any), TypeError);
+    for (const v of [null, 1, 'true']) {
+      throws(() => Field(17n, { isLE: v as any }), TypeError);
+      throws(() => Field(17n, { modFromBytes: v as any }), TypeError);
+    }
+    throws(() => Field(17n, { BITS: null as any }), TypeError);
+  });
+
   it('Field runtime properties are not externally mutable', () => {
     const Fp = Field(17n);
     const before = Fp.create(20n);
@@ -1238,6 +1266,13 @@ describe('field helpers', () => {
       { fieldOrder: 257n, isLE: false, hex: '0002', expected: '0002' },
       { fieldOrder: 257n, isLE: true, hex: '0200', expected: '0200' },
     ]);
+  });
+
+  it('mapHashToField requires a boolean isLE', () => {
+    const key = new Uint8Array(16).fill(1);
+    eql(mod.mapHashToField(key, 255n, undefined), mod.mapHashToField(key, 255n, false));
+    for (const v of [null, 0, 1, 'true'])
+      throws(() => mod.mapHashToField(key, 255n, v as any), TypeError);
   });
 
   it('FpInvertBatch handles zeros in both modes, empty and all-zero arrays', () => {

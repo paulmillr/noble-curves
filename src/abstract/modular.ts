@@ -18,6 +18,8 @@ import {
   bytesToNumberLE,
   numberToBytesBE,
   numberToBytesLE,
+  _getOwnOption,
+  validateObject,
   type TArg,
   type TRet,
 } from '../utils.ts';
@@ -900,17 +902,33 @@ class _Field implements IField<bigint> {
     if (ORDER <= _1n) throw new Error('invalid field: expected ORDER > 1, got ' + ORDER);
     let _nbitLength: number | undefined = undefined;
     this.isLE = false;
-    if (opts != null && typeof opts === 'object') {
-      // Cached bit lengths are trusted here and should already be positive / consistent with ORDER.
-      if (typeof opts.BITS === 'number') _nbitLength = opts.BITS;
-      if (typeof opts.sqrt === 'function')
-        // `_Field.prototype` is frozen below, so custom sqrt hooks must become own properties
-        // explicitly instead of relying on writable prototype shadowing via assignment.
-        Object.defineProperty(this, 'sqrt', { value: opts.sqrt, enumerable: true });
-      if (typeof opts.isLE === 'boolean') this.isLE = opts.isLE;
-      if (opts.allowedLengths) this._lengths = Object.freeze(opts.allowedLengths.slice());
-      if (typeof opts.modFromBytes === 'boolean') this._mod = opts.modFromBytes;
-    }
+    // `null` and other non-objects are rejected; only an omitted argument means defaults.
+    validateObject(
+      opts,
+      {},
+      {
+        BITS: 'number',
+        sqrt: 'function',
+        isLE: 'boolean',
+        allowedLengths: 'object',
+        modFromBytes: 'boolean',
+      }
+    );
+    // Cached bit lengths are trusted here and should already be positive / consistent with ORDER.
+    // Read each option once as an own property: Object.prototype pollution is ignored.
+    const BITS = _getOwnOption(opts, 'BITS');
+    const sqrt = _getOwnOption(opts, 'sqrt');
+    const isLE = _getOwnOption(opts, 'isLE');
+    const allowedLengths = _getOwnOption(opts, 'allowedLengths');
+    const modFromBytes = _getOwnOption(opts, 'modFromBytes');
+    if (typeof BITS === 'number') _nbitLength = BITS;
+    if (typeof sqrt === 'function')
+      // `_Field.prototype` is frozen below, so custom sqrt hooks must become own properties
+      // explicitly instead of relying on writable prototype shadowing via assignment.
+      Object.defineProperty(this, 'sqrt', { value: sqrt, enumerable: true });
+    if (typeof isLE === 'boolean') this.isLE = isLE;
+    if (allowedLengths) this._lengths = Object.freeze(allowedLengths.slice());
+    if (typeof modFromBytes === 'boolean') this._mod = modFromBytes;
     const { nBitLength, nByteLength } = nLength(ORDER, _nbitLength);
     if (nByteLength > 2048) throw new Error('invalid field: expected ORDER of <= 2048 bytes');
     this.ORDER = ORDER;
@@ -995,6 +1013,7 @@ class _Field implements IField<bigint> {
   }
   fromBytes(bytes: Uint8Array, skipValidation = false) {
     abytes(bytes);
+    abool(skipValidation, 'skipValidation');
     const { _lengths: allowedLengths, BYTES, isLE, ORDER, _mod: modFromBytes } = this;
     if (allowedLengths) {
       // `allowedLengths` must list real positive byte lengths; otherwise empty input would get
@@ -1056,6 +1075,7 @@ class _Field implements IField<bigint> {
  * @param opts - Field options such as bit length or endianness. See {@link FieldOpts}.
  * @returns Frozen field instance with a stable object shape. This wrapper forwards `opts` straight
  *   into `_Field`, so it inherits `_Field`'s assumptions about cached sizes and `allowedLengths`.
+ * @throws If `opts` is not an object (including `null`) or an option has the wrong type. {@link TypeError}
  * @example
  * Construct one prime field with optional overrides.
  *
@@ -1177,6 +1197,7 @@ export function getMinHashLength(fieldOrder: bigint): number {
  * @param isLE - interpret hash bytes as LE num
  * @returns valid private scalar
  * @throws If the hash length or field order is invalid for scalar reduction. {@link Error}
+ * @throws If `isLE` is not a boolean. {@link TypeError}
  * @example
  * Map hash output into a private scalar range.
  *
@@ -1190,6 +1211,7 @@ export function mapHashToField(
   isLE = false
 ): TRet<Uint8Array> {
   abytes(key);
+  abool(isLE, 'isLE');
   const len = key.length;
   const fieldLen = getFieldBytesLength(fieldOrder);
   const minLen = Math.max(getMinHashLength(fieldOrder), 16);

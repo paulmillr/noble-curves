@@ -17,7 +17,28 @@ describe('bn254', () => {
       eql(Point.ZERO.toBytes(), Uint8Array.of(0));
       eql(Point.ZERO.toBytes(false), Uint8Array.of(0));
       eql(Point.fromBytes(Uint8Array.of(0)).is0(), true);
+      eql(Point.BASE.add(Point.BASE.negate()).toBytes(), Uint8Array.of(0));
+      eql(Point.ZERO.negate().toBytes(), Uint8Array.of(0));
     }
+  });
+  it('field tuples require canonical base-field limbs', () => {
+    const p = Fp2.Fp.ORDER;
+    eql(Fp2.fromBigTuple([p - 1n, 0n]), { c0: p - 1n, c1: 0n });
+    throws(() => Fp2.fromBigTuple([p, 0n]), /out of range/);
+    throws(() => Fp2.fromBigTuple([0n, -1n]), /out of range/);
+    throws(() => Fp6.fromBigSix([0n, 0n, 0n, 0n, p, 0n]), /out of range/);
+    throws(
+      () => Fp12.fromBigTwelve([0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, p]),
+      /out of range/
+    );
+  });
+  it('clears the BN254 G2 cofactor even though it exceeds the scalar field order', () => {
+    const Point = bn254.G2.Point;
+    const { h, n } = Point.CURVE();
+    eql(h > n, true);
+    eql(Point.BASE.clearCofactor().equals(Point.BASE.multiplyUnsafe(h % n)), true);
+    eql(Point.BASE.isSmallOrder(), false);
+    eql(Point.ZERO.clearCofactor().is0(), true);
   });
   it('Fp2', () => {
     const x = {
@@ -886,6 +907,17 @@ describe('bn254', () => {
       for (const [input, output] of ethDump.NOBLE_DUMP_EC_PAIRING) ethPairing(input, output);
     });
   });
+});
+
+it('pairing withFinalExponent must be a boolean', () => {
+  const g1 = bn254.G1.Point.BASE;
+  const g2 = bn254.G2.Point.BASE;
+  for (const bad of [null, 0, 1, 'true']) {
+    throws(() => bn254.pairing(g1, g2, bad as never), TypeError);
+    throws(() => bn254.pairingBatch([{ g1, g2 }], bad as never), TypeError);
+    throws(() => bn254.millerLoopBatch([], bad as never), TypeError);
+  }
+  eql(bn254.pairing(g1, g2, undefined), bn254.pairing(g1, g2));
 });
 
 it.runWhen(import.meta.url);

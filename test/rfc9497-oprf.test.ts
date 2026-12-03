@@ -31,6 +31,14 @@ const SUITES = {
   'decaf448-SHAKE256': decaf448_oprf,
 };
 
+it('P-256 OPRF accepts only compressed wire elements', () => {
+  const { secretKey } = p256_oprf.oprf.generateKeyPair();
+  const { blinded } = p256_oprf.oprf.blind(Uint8Array.of(1, 2, 3));
+  const point = p256.Point.fromBytes(blinded);
+  eql(p256_oprf.oprf.blindEvaluate(secretKey, blinded).length, blinded.length);
+  throws(() => p256_oprf.oprf.blindEvaluate(secretKey, point.toBytes(false)), RangeError);
+});
+
 function testExample(name, oprf) {
   describe(name, () => {
     it('OPRF, VOPRF, and POPRF modes', () => {
@@ -216,6 +224,59 @@ describe('RFC-9497 (OPRF)', () => {
         const { Fn, invertSecret } = suite.__tests;
         for (const value of [1n, 2n, 3n, Fn.ORDER - 1n]) eql(invertSecret(value), Fn.inv(value));
       }
+    });
+
+    it('client finalize never inverts the blind with Fn.inv', () => {
+      // The blind is the client's per-session secret: unblinding must use invertSecret (Fermat),
+      // not Fn.inv's input-dependent Euclidean loop. A suite whose Fn.inv throws must still
+      // finalize in all three modes, with the same outputs as the stock suite.
+      const Fn = Object.create(p256.Point.Fn, {
+        inv: {
+          value: () => {
+            throw new Error('Fn.inv must not be used on the secret blind');
+          },
+        },
+      });
+      class Point extends p256.Point {
+        static Fn = Fn;
+        // Points still come out of p256.Point's statics (fromBytes, BASE, ZERO).
+        static [Symbol.hasInstance](item) {
+          return item instanceof p256.Point;
+        }
+      }
+      const suite = createOPRF({
+        name: 'P256-SHA256',
+        Point,
+        hash: sha256,
+        hashToGroup: p256_hasher.hashToCurve,
+        hashToScalar: p256_hasher.hashToScalar,
+      });
+      const ref = p256_oprf;
+      const input = asciiToBytes('input');
+      const info = asciiToBytes('info');
+      const { secretKey, publicKey } = ref.oprf.generateKeyPair();
+      // OPRF
+      const o = ref.oprf.blind(input);
+      const oEval = ref.oprf.blindEvaluate(secretKey, o.blinded);
+      eql(suite.oprf.finalize(input, o.blind, oEval), ref.oprf.finalize(input, o.blind, oEval));
+      // VOPRF
+      const v = ref.voprf.blind(input);
+      const vEval = ref.voprf.blindEvaluate(secretKey, publicKey, v.blinded);
+      eql(
+        suite.voprf.finalize(input, v.blind, vEval.evaluated, v.blinded, publicKey, vEval.proof),
+        ref.voprf.finalize(input, v.blind, vEval.evaluated, v.blinded, publicKey, vEval.proof)
+      );
+      // POPRF
+      const p = ref.poprf(info).blind(input, publicKey);
+      const pEval = ref.poprf(info).blindEvaluate(secretKey, p.blinded);
+      eql(
+        suite
+          .poprf(info)
+          .finalize(input, p.blind, pEval.evaluated, p.blinded, pEval.proof, p.tweakedKey),
+        ref
+          .poprf(info)
+          .finalize(input, p.blind, pEval.evaluated, p.blinded, pEval.proof, p.tweakedKey)
+      );
     });
 
     it('deriveKeyPair, element, length, and closure edge cases', () => {

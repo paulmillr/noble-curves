@@ -14,6 +14,7 @@ import {
   secp,
 } from './utils.helpers.ts';
 import { getTypeTests } from './utils.ts';
+import { randomBytes } from '../src/utils.ts';
 
 function hexa() {
   const items = '0123456789abcdef';
@@ -373,6 +374,9 @@ describe('utils', () => {
       eql(bitSet(0n, 1, true), 2n);
       eql(bitSet(5n, 2, false), 1n);
       eql(bitSet(5n, 0, true), 5n, 'setting an already-set bit is a no-op');
+      throws(() => bitSet(5n, '1' as any, true), TypeError);
+      throws(() => bitSet(5n, -1, true), RangeError);
+      throws(() => bitSet(5n, 1, 1 as any), TypeError);
     });
   }
   if (extra.bitGet) {
@@ -384,6 +388,8 @@ describe('utils', () => {
       eql(bitGet(5n, 300), 0n);
       throws(() => bitGet('5' as any, 0), TypeError);
       throws(() => bitGet(5n, 1.5), RangeError);
+      throws(() => bitGet(5n, -1), RangeError);
+      throws(() => bitGet(5n, '1' as any), TypeError);
     });
   }
   if (extra.bitMask) {
@@ -394,6 +400,9 @@ describe('utils', () => {
       eql(bitMask(4), 15n);
       eql(bitMask(256), 2n ** 256n - 1n);
       throws(() => bitMask(1.5), RangeError);
+      throws(() => bitMask(-1), RangeError);
+      throws(() => bitMask(NaN), RangeError);
+      throws(() => bitMask('4' as any), TypeError);
     });
   }
   if (extra.createHmacDrbg) {
@@ -429,6 +438,16 @@ describe('utils', () => {
       );
     });
   }
+});
+
+describe('utils randomBytes', () => {
+  it('requires a non-negative safe integer length', () => {
+    eql(randomBytes(0).length, 0);
+    eql(randomBytes(16).length, 16);
+    eql(randomBytes().length, 32);
+    for (const bad of ['16', null, 16n, {}]) throws(() => randomBytes(bad as any), TypeError);
+    for (const bad of [-1, 1.5, NaN, Infinity, 2 ** 53]) throws(() => randomBytes(bad), RangeError);
+  });
 });
 
 describe('utils math', () => {

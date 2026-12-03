@@ -32,6 +32,16 @@ const ECDSA = {
   brainpoolP512r1,
 };
 
+it('ECDSA factory does not inherit options from an own __proto__ key', () => {
+  const opts = { ['__proto__']: { lowS: false } };
+  const curve = ecdsa(p256.Point, sha256, opts);
+  const { secretKey, publicKey } = p256.keygen();
+  const msg = Uint8Array.of(1, 2, 3);
+  const sig = curve.Signature.fromBytes(curve.sign(msg, secretKey, { lowS: true }));
+  const high = new curve.Signature(sig.r, curve.Point.Fn.neg(sig.s));
+  eql(curve.verify(high.toBytes(), msg, publicKey), false);
+});
+
 const HASHES = {
   sha224,
   sha256,
@@ -150,6 +160,30 @@ describe('ECDSA', () => {
     wrongRecovery[0] ^= 1;
     eql(p256.verify(wrongRecovery, msg, publicKey, { prehash: false, format: 'recovered' }), false);
   });
+
+  it('sign(), verify() and recoverPublicKey() reject inherited options', () => {
+    const msg = Uint8Array.from({ length: 32 }, (_, i) => i);
+    const { secretKey, publicKey } = secp256k1.keygen(new Uint8Array(48).fill(1));
+    const sig = secp256k1.sign(msg, secretKey, { format: 'recovered' });
+    const compact = sig.slice(1);
+    const protos = [{ lowS: false }, { prehash: false }, { format: 'der' }, { extraEntropy: true }];
+    for (const proto of protos) {
+      const opts = Object.create(proto);
+      throws(() => secp256k1.sign(msg, secretKey, opts), TypeError);
+      throws(() => secp256k1.verify(compact, msg, publicKey, opts), TypeError);
+      throws(() => secp256k1.recoverPublicKey(sig, msg, opts), TypeError);
+    }
+    // Object.assign() runs the __proto__ setter: no own keys, inherited prehash
+    const fromJson = Object.assign({}, JSON.parse('{"__proto__":{"prehash":false}}'));
+    eql(Object.keys(fromJson), []);
+    throws(() => secp256k1.verify(compact, msg, publicKey, fromJson), TypeError);
+    eql(secp256k1.verify(compact, msg, publicKey, Object.create(null)), true);
+    // Inherited from a non-Object.prototype object: rejected even when undefined
+    throws(
+      () => secp256k1.verify(compact, msg, publicKey, Object.create({ prehash: undefined })),
+      TypeError
+    );
+  });
 });
 
 describe('weierstrass ECDH', () => {
@@ -263,6 +297,80 @@ it('ECDSA option-bag APIs reject primitive opts values', () => {
     throws(() => C.verify(sig, msg, pk, 1 as any));
     throws(() => C.recoverPublicKey(rec, msg, 1 as any));
   }
+});
+
+it('ECDSA rejects null options, null option values and non-boolean flags', () => {
+  const msg = Uint8Array.from({ length: 32 }, (_, i) => i);
+  for (const C of Object.values(ECDSA)) {
+    const sk = C.utils.randomSecretKey();
+    const pk = C.getPublicKey(sk);
+    const sig = C.sign(msg, sk);
+    const rec = C.sign(msg, sk, { format: 'recovered' });
+    throws(() => C.sign(msg, sk, null as any), TypeError);
+    throws(() => C.verify(sig, msg, pk, null as any), TypeError);
+    throws(() => C.recoverPublicKey(rec, msg, null as any), TypeError);
+    for (const bad of [null, 0, 1, 'true']) {
+      throws(() => C.sign(msg, sk, { lowS: bad as any }), TypeError);
+      throws(() => C.sign(msg, sk, { prehash: bad as any }), TypeError);
+      throws(() => C.verify(sig, msg, pk, { lowS: bad as any }), TypeError);
+      throws(() => C.verify(sig, msg, pk, { prehash: bad as any }), TypeError);
+      throws(() => C.getPublicKey(sk, bad as any), TypeError);
+      throws(() => C.getSharedSecret(sk, pk, bad as any), TypeError);
+      throws(() => C.utils.isValidPublicKey(pk, bad as any), TypeError);
+      throws(() => C.Point.BASE.toBytes(bad as any), TypeError);
+      throws(() => C.Point.BASE.precompute(4, bad as any), TypeError);
+    }
+    throws(() => C.sign(msg, sk, { format: null as any }), TypeError);
+    throws(() => C.sign(msg, sk, { extraEntropy: null as any }), TypeError);
+    throws(() => C.sign(msg, sk, { extraEntropy: 1 as any }), TypeError);
+    throws(() => C.verify(sig, msg, pk, { format: null as any }), TypeError);
+    throws(() => C.verify(sig, msg, pk, { format: 'raw' as any }), RangeError);
+    throws(() => C.Point.BASE.precompute('4' as any), TypeError);
+    throws(() => C.Point.BASE.precompute(-1), RangeError);
+    throws(() => C.Point.BASE.precompute(1.5), RangeError);
+  }
+});
+
+it('ECDSA verify throws on misuse and returns false on undecodable inputs', () => {
+  const msg = Uint8Array.from({ length: 32 }, (_, i) => i);
+  for (const C of Object.values(ECDSA)) {
+    const sk = C.utils.randomSecretKey();
+    const pk = C.getPublicKey(sk);
+    const pkU = C.getPublicKey(sk, false);
+    const sig = C.sign(msg, sk);
+    eql(C.verify(sig, msg, pk), true);
+    eql(C.verify(sig, msg, pkU), true);
+    // Wrong types and wrong total lengths throw.
+    throws(() => C.verify('00' as any, msg, pk), TypeError);
+    throws(() => C.verify(sig, 'msg' as any, pk), TypeError);
+    throws(() => C.verify(sig, msg, 'pk' as any), TypeError);
+    throws(() => C.verify(sig.subarray(1), msg, pk), RangeError);
+    throws(() => C.verify(sig, msg, pk.subarray(1)), RangeError);
+    throws(() => C.verify(sig, msg, new Uint8Array(pk.length + 1)), RangeError);
+    // Correctly sized inputs that fail to decode return false.
+    eql(C.verify(new Uint8Array(sig.length).fill(0xff), msg, pk), false);
+    eql(C.verify(new Uint8Array(sig.length), msg, pk), false);
+    const badPrefix = pk.slice();
+    badPrefix[0] = 0x05;
+    eql(C.verify(sig, msg, badPrefix), false);
+    eql(C.verify(sig, msg, new Uint8Array(pk.length).fill(0xff)), false);
+    eql(C.verify(new Uint8Array(8), msg, pk, { format: 'der' }), false);
+    // Validity predicates still return false for malformed keys.
+    eql(C.utils.isValidPublicKey(new Uint8Array(5)), false);
+    eql(C.utils.isValidPublicKey(pk, false), false);
+  }
+});
+
+it('weierstrass invalid point encodings throw RangeError', () => {
+  const { Point } = p256;
+  const pk = Point.BASE.toBytes();
+  const offCurve = Point.BASE.toBytes(false);
+  offCurve[offCurve.length - 1] ^= 1;
+  throws(() => Point.fromBytes(offCurve), RangeError);
+  throws(() => Point.fromBytes(new Uint8Array(pk.length).fill(0xff)), RangeError);
+  throws(() => Point.fromBytes(pk.subarray(1)), RangeError);
+  throws(() => Point.ZERO.assertValidity(), RangeError);
+  throws(() => Point.ZERO.toBytes(), RangeError);
 });
 
 it.runWhen(import.meta.url);

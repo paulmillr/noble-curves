@@ -744,6 +744,16 @@ describe('scalar-mult kernels: toy curve, exhaustive', () => {
     }
   });
 
+  it('interleavedMSMUnsafe keeps the point set used at construction', () => {
+    const points = [TG, TG.double()];
+    const msm = interleavedMSMUnsafe(TPoint, points, 2);
+    points.length = 0;
+    eql(msm([1n, 2n]).equals(nmul[5]), true);
+    points.push(TZ, TZ, TZ);
+    eql(msm([1n]).equals(TG), true);
+    throws(() => msm([1n, 2n, 0n]), /array of scalars must not be larger/);
+  });
+
   it('normalizeZ normalizes Z without changing values', () => {
     const G2 = TG.double();
     const batch = [TG, G2, TZ, G2.double()];
@@ -791,8 +801,8 @@ describe('scalar-mult vs naive reference: real curves', () => {
   }
 
   // secp256k1 exercises the GLV endo path; p256 the plain weierstrass path; ed25519 the
-  // cofactored edwards path.
-  for (const name of ['secp256k1', 'secp256r1', 'ed25519']) {
+  // cofactored edwards path. BLS G1 and G2 exercise the unblinded cofactored path.
+  for (const name of ['secp256k1', 'secp256r1', 'ed25519', 'bls12_381_G1', 'bls12_381_G2']) {
     it(`${name}: edge + random scalars across kernels`, () => {
       const Point = CURVES[name].Point;
       const n = Point.Fn.ORDER;

@@ -2,7 +2,7 @@ import { describe, it } from '@paulmillr/jsbt/test.js';
 import * as fc from '@paulmillr/jsbt/random.js';
 import { deepStrictEqual as eql, throws } from 'node:assert';
 import { mulAddUnsafe, ScalarMultiplier } from '../src/abstract/curve.ts';
-import { bls as createBls } from '../src/abstract/bls.ts';
+import { bls as createBls, blsBasic } from '../src/abstract/bls.ts';
 import { hash_to_field } from '../src/abstract/hash-to-curve.ts';
 import { bls12_381 as bls, bls12_381 } from '../src/bls12-381.ts';
 import { asciiToBytes, bytesToHex, concatBytes, hexToBytes } from '../src/utils.ts';
@@ -199,7 +199,10 @@ const privKeyNumToBytes = (priv) => utils.numberToBytesBE(priv, 32);
 const FC_MSG = hexaString({ minLength: 64, maxLength: 64 });
 const FC_MSG_5 = fc.array(FC_MSG, { minLength: 5, maxLength: 5 });
 const FC_BIGINT = fc.bigInt(1n, CURVE_ORDER - 1n);
-const FC_BIGINT_5 = fc.array(FC_BIGINT, { minLength: 5, maxLength: 5 });
+// Keys that cancel cannot verify a same-message multi-signature.
+const FC_MULTI_SIG_KEYS = fc
+  .array(FC_BIGINT, { minLength: 5, maxLength: 5 })
+  .filter((keys) => keys.reduce((sum, key) => sum + key, 0n) % CURVE_ORDER !== 0n);
 const B_192_40 = '40'.padEnd(192, '0');
 const B_192_40_BYTES = hexToBytes(B_192_40);
 const B_384_40 = '40'.padEnd(384, '0'); // [0x40, 0, 0...]
@@ -243,6 +246,20 @@ describe('bls12-381 Fields', () => {
     const { Fp, Fp2 } = bls.fields;
     const FC_BIGINT = fc.bigInt(1n, Fp.ORDER - 1n);
     const FC_BIGINT_2 = fc.array(FC_BIGINT, { minLength: 2, maxLength: 2 });
+
+    it('_invCT matches inv and keeps inv0 semantics', () => {
+      const invCT = (Fp2 as any)._invCT.bind(Fp2);
+      fc.assert(
+        fc.property(FC_BIGINT_2, (num) => {
+          const a = Fp2.fromBigTuple([num[0], num[1]]);
+          eql(Fp2.eql(invCT(a), Fp2.inv(a)), true);
+          eql(Fp2.eql(Fp2.mul(a, invCT(a)), Fp2.ONE), true);
+        })
+      );
+      eql(Fp2.eql(invCT(Fp2.fromBigTuple([5n, 0n])), Fp2.inv(Fp2.fromBigTuple([5n, 0n]))), true);
+      eql(Fp2.eql(invCT(Fp2.fromBigTuple([0n, 7n])), Fp2.inv(Fp2.fromBigTuple([0n, 7n]))), true);
+      eql(Fp2.is0(invCT(Fp2.ZERO)), true);
+    });
 
     it('non-equality, sqrt, division, and frobenius', () => {
       fc.assert(
@@ -575,10 +592,10 @@ describe('bls12-381 Point', () => {
       });
       it('throws on vector 3', () => {
         const a = new PointG2(
-          Fp2.fromBigTuple([
-            0x877d52dd65245f8908a03288adcd396f489ef87ae23fe110c5aa48bc208fbd1a0ed403df5b1ac137922b915f1f38ec37n,
-            0x0cf8158b9e689553d58194f79863fe02902c5f169f0d4ddf46e23f15bb4f24304a8e26f1e5febc57b750d1c3dc4261d8n,
-          ]),
+          Fp2.create({
+            c0: 0x877d52dd65245f8908a03288adcd396f489ef87ae23fe110c5aa48bc208fbd1a0ed403df5b1ac137922b915f1f38ec37n,
+            c1: 0x0cf8158b9e689553d58194f79863fe02902c5f169f0d4ddf46e23f15bb4f24304a8e26f1e5febc57b750d1c3dc4261d8n,
+          }),
           Fp2.fromBigTuple([
             0x065ae9215806e8a55fd2d9ec4af9d2d448599cdb85d9080b2c9b4766434c33d103730c92c30a69d0602a8804c2a7c65fn,
             0x0e9c342d8a6d4b3a1cbd02c7bdc0e0aa304de41a04569ae33184419e66bbc0271c361c973962955ba6405f0e51beb98bn,
@@ -980,9 +997,59 @@ describe('bls12-381 encoding', () => {
       eql(bytesToHex(blss.Signature.toBytes(shortAgg)), 'c0' + '00'.repeat(47));
     });
   });
+
+  describe('aggregate infinity', () => {
+    const infinityG1 = 'c0' + '00'.repeat(47);
+    const infinityG2 = 'c0' + '00'.repeat(95);
+
+    it('encodes cancelling public keys as infinity', () => {
+      const g1 = G1Point.BASE;
+      const g2 = G2Point.BASE;
+      eql(blsl.aggregatePublicKeys([g1, g1.negate().toBytes(true)]).toHex(true), infinityG1);
+      eql(blss.aggregatePublicKeys([g2, g2.negate().toBytes(true)]).toHex(true), infinityG2);
+    });
+
+    it('encodes cancelling signatures as infinity', () => {
+      const secretKey = privKeyNumToBytes(1n);
+      const message = Uint8Array.of(1);
+      const longSig = blsl.sign(blsl.hash(message), secretKey);
+      const shortSig = blss.sign(blss.hash(message), secretKey);
+      const longSum = blsl.aggregateSignatures([longSig, blsl.Signature.toBytes(longSig.negate())]);
+      const shortSum = blss.aggregateSignatures([
+        shortSig,
+        blss.Signature.toBytes(shortSig.negate()),
+      ]);
+      eql(blsl.Signature.toHex(longSum), infinityG2);
+      eql(blss.Signature.toHex(shortSum), infinityG1);
+    });
+
+    it('rejects malformed projective infinity in both aggregators', () => {
+      const invalidG1 = new G1Point(Fp.ONE, Fp.ONE, Fp.ZERO);
+      const invalidG2 = new G2Point(Fp2.ONE, Fp2.ONE, Fp2.ZERO);
+      throws(() => blsl.aggregatePublicKeys([invalidG1]), /bad point: ZERO/);
+      throws(() => blss.aggregatePublicKeys([invalidG2]), /bad point: ZERO/);
+      throws(() => blsl.aggregateSignatures([invalidG2]), /bad point: ZERO/);
+      throws(() => blss.aggregateSignatures([invalidG1]), /bad point: ZERO/);
+    });
+  });
 });
 
 describe('bls12-381 verify', () => {
+  it('rejects ateLoopSize without Miller loop steps', () => {
+    const hasherParams = {
+      hasherOpts: bls.G2.defaults,
+      hasherOptsG1: bls.G1.defaults,
+      hasherOptsG2: bls.G2.defaults,
+    };
+    for (const ateLoopSize of [-bls.params.ateLoopSize, -1n, 0n, 1n]) {
+      const params = { ...bls.params, ateLoopSize };
+      throws(() => blsBasic(bls.fields, bls.G1.Point, bls.G2.Point, params), RangeError);
+      throws(
+        () => createBls(bls.fields, bls.G1.Point, bls.G2.Point, params, hasherParams, {}),
+        RangeError
+      );
+    }
+  });
   it('snapshots mutable signature coder callbacks', () => {
     const longCoder = { ...blsl.Signature };
     const shortCoder = { ...blss.Signature };
@@ -1130,14 +1197,37 @@ describe('bls12-381 verify', () => {
   });
 
   describe('batch', () => {
+    it('batch verification is independent of reusing the same message point', () => {
+      const [m1, m2] = ['first', 'second'].map((m) => blsl.hash(asciiToBytes(m)));
+      const Fn = bls.fields.Fr;
+      const sk = Fn.toBytes(2n);
+      const publicKey = blsl.getPublicKey(sk);
+      const signature = blsl.sign(m1, sk);
+      const pkA = blsl.getPublicKey(Fn.toBytes(3n));
+      const pkB = blsl.getPublicKey(Fn.toBytes(Fn.neg(3n)));
+      for (const m of [m2, G2Point.fromAffine(m2.toAffine())]) {
+        eql(
+          blsl.verifyBatch(signature, [
+            { message: m1, publicKey },
+            { message: m2, publicKey: pkA },
+            { message: m, publicKey: pkB },
+          ]),
+          true
+        );
+      }
+      eql(
+        blsl.verifyBatch(signature, [
+          { message: m1, publicKey },
+          { message: m1, publicKey: G1Point.ZERO },
+        ]),
+        false
+      );
+    });
     it('verify multi-signature', () => {
       fc.assert(
-        // @ts-ignore
-        fc.property(FC_MSG_5, FC_BIGINT_5, (messagesS, privateKeys) => {
-          privateKeys = privateKeys.slice(0, messagesS.length).map(privKeyNumToBytes);
-          const messages = messagesS
-            .slice(0, privateKeys.length)
-            .map((m) => blsl.hash(hexToBytes(m)));
+        fc.property(FC_MSG_5, FC_MULTI_SIG_KEYS, (messagesHex, scalars) => {
+          const privateKeys = scalars.map(privKeyNumToBytes);
+          const messages = messagesHex.map((m) => blsl.hash(hexToBytes(m)));
           const publicKey = privateKeys.map(getPubKey);
           const signatures = messages.map((message, i) => blsl.sign(message, privateKeys[i]));
           const aggregatedSignature = blsl.aggregateSignatures(signatures);
@@ -1149,66 +1239,40 @@ describe('bls12-381 verify', () => {
         })
       );
     });
-    it('batch verify multi-signatures 2', () => {
+    it('rejects a multi-signature when one message changes', () => {
       fc.assert(
-        // @ts-ignore
-        fc.property(FC_MSG_5, FC_MSG_5, FC_BIGINT_5, (messagesS, wrongMessagesS, privateKeys) => {
-          privateKeys = privateKeys.slice(0, messagesS.length).map(privKeyNumToBytes);
-          const messages = messagesS
-            .slice(0, privateKeys.length)
-            .map((m) => blsl.hash(hexToBytes(m)));
-          const wrongMessages = messagesS
-            .map((a, i) => (typeof wrongMessagesS[i] === 'undefined' ? a : wrongMessagesS[i]))
-            .map((m) => blsl.hash(hexToBytes(m)));
-          const publicKey = privateKeys.map(getPubKey);
+        fc.property(FC_MSG_5, FC_MULTI_SIG_KEYS, (messagesHex, scalars) => {
+          const privateKeys = scalars.map(privKeyNumToBytes);
+          const messages = messagesHex.map((m) => blsl.hash(hexToBytes(m)));
+          const wrongBytes = hexToBytes(messagesHex[0]);
+          wrongBytes[0] ^= 1;
+          const wrongMessage = blsl.hash(wrongBytes);
+          const publicKeys = privateKeys.map(getPubKey);
           const signatures = messages.map((message, i) => blsl.sign(message, privateKeys[i]));
           const aggregatedSignature = blsl.aggregateSignatures(signatures);
-          const items = wrongMessages.map((i, j) => ({
-            message: i,
-            publicKey: publicKey[j],
+          const items = messages.map((message, i) => ({
+            message: i === 0 ? wrongMessage : message,
+            publicKey: publicKeys[i],
           }));
-          eql(
-            blsl.verifyBatch(aggregatedSignature, items),
-            messages.every((m, i) => m === wrongMessages[i])
-          );
-          eql(
-            blsl.verifyBatch(blsl.Signature.toBytes(aggregatedSignature), items),
-            messages.every((m, i) => m === wrongMessages[i])
-          );
+          eql(blsl.verifyBatch(aggregatedSignature, items), false);
+          eql(blsl.verifyBatch(blsl.Signature.toBytes(aggregatedSignature), items), false);
         })
       );
     });
-    it('not verify multi-signature with wrong public keys', () => {
+    it('rejects a multi-signature when one public key changes', () => {
       fc.assert(
-        // @ts-ignore
-        fc.property(
-          FC_MSG_5,
-          // @ts-ignore
-          FC_BIGINT_5,
-          FC_BIGINT_5,
-          (messagesS, privateKeys, wrongPrivateKeys) => {
-            privateKeys = privateKeys.map(privKeyNumToBytes);
-            wrongPrivateKeys = wrongPrivateKeys.map(privKeyNumToBytes);
-            wrongPrivateKeys = privateKeys.map((a, i) =>
-              wrongPrivateKeys[i] !== undefined ? wrongPrivateKeys[i] : a
-            );
-            const messages = messagesS
-              .slice(0, privateKeys.length)
-              .map((m) => blsl.hash(hexToBytes(m)));
-            const wrongPublicKeys = wrongPrivateKeys.map(getPubKey);
-            const signatures = messages.map((message, i) => blsl.sign(message, privateKeys[i]));
-            const aggregatedSignature = blsl.aggregateSignatures(signatures);
-            const items = messages.map((i, j) => ({ message: i, publicKey: wrongPublicKeys[j] }));
-            eql(
-              blsl.verifyBatch(aggregatedSignature, items),
-              wrongPrivateKeys.every((p, i) => p === privateKeys[i])
-            );
-            eql(
-              blsl.verifyBatch(blsl.Signature.toBytes(aggregatedSignature), items),
-              wrongPrivateKeys.every((p, i) => p === privateKeys[i])
-            );
-          }
-        )
+        fc.property(FC_MSG_5, FC_MULTI_SIG_KEYS, (messagesHex, scalars) => {
+          const privateKeys = scalars.map(privKeyNumToBytes);
+          const messages = messagesHex.map((m) => blsl.hash(hexToBytes(m)));
+          const wrongScalar = scalars[0] === CURVE_ORDER - 1n ? 1n : scalars[0] + 1n;
+          const publicKeys = privateKeys.map(getPubKey);
+          publicKeys[0] = getPubKey(privKeyNumToBytes(wrongScalar));
+          const signatures = messages.map((message, i) => blsl.sign(message, privateKeys[i]));
+          const aggregatedSignature = blsl.aggregateSignatures(signatures);
+          const items = messages.map((message, i) => ({ message, publicKey: publicKeys[i] }));
+          eql(blsl.verifyBatch(aggregatedSignature, items), false);
+          eql(blsl.verifyBatch(blsl.Signature.toBytes(aggregatedSignature), items), false);
+        })
       );
     });
     it('throws on non-hashed message (raw bytes)', () => {
@@ -1223,9 +1287,8 @@ describe('bls12-381 verify', () => {
     });
     it('verify multi-signature as simple signature', () => {
       fc.assert(
-        // @ts-ignore
-        fc.property(FC_MSG, FC_BIGINT_5, (messageS, privateKeys) => {
-          privateKeys = privateKeys.map(privKeyNumToBytes);
+        fc.property(FC_MSG, FC_MULTI_SIG_KEYS, (messageS, scalars) => {
+          const privateKeys = scalars.map(privKeyNumToBytes);
           const message = blsl.hash(replaceZeroPoint(messageS));
           const publicKey = privateKeys.map(getPubKey);
           const signatures = privateKeys.map((privateKey) => blsl.sign(message, privateKey));
@@ -1241,26 +1304,23 @@ describe('bls12-381 verify', () => {
     });
     it('not verify wrong multi-signature as simple signature', () => {
       fc.assert(
-        // @ts-ignore
-        fc.property(FC_MSG, FC_MSG, FC_BIGINT_5, (messageS, wrongMessageS, privateKeys) => {
-          privateKeys = privateKeys.map(privKeyNumToBytes);
+        fc.property(FC_MSG, FC_MSG, FC_MULTI_SIG_KEYS, (messageS, wrongMessageS, scalars) => {
+          const privateKeys = scalars.map(privKeyNumToBytes);
           const message = blsl.hash(replaceZeroPoint(messageS));
           const wrongMessage = blsl.hash(hexToBytes(wrongMessageS));
+          const expected = message.equals(wrongMessage);
           const publicKey = privateKeys.map(getPubKey);
           const signatures = privateKeys.map((privateKey) => blsl.sign(message, privateKey));
           const aggregatedSignature = blsl.aggregateSignatures(signatures);
           const aggregatedPublicKey = blsl.aggregatePublicKeys(publicKey);
-          eql(
-            blsl.verify(aggregatedSignature, wrongMessage, aggregatedPublicKey),
-            message === wrongMessage
-          );
+          eql(blsl.verify(aggregatedSignature, wrongMessage, aggregatedPublicKey), expected);
           eql(
             blsl.verify(
               blsl.Signature.toBytes(aggregatedSignature),
               wrongMessage,
               aggregatedPublicKey
             ),
-            message === wrongMessage
+            expected
           );
         })
       );
@@ -1442,7 +1502,7 @@ describe('bls12-381 deterministic', () => {
       const { Fp, Fp2, Fp6 } = bls.fields;
       const p = Fp.ORDER;
       const x12 = Fp12.fromBigTwelve(
-        Array.from({ length: 12 }, (_, i) => BigInt(i + 3) ** 101n) as Parameters<
+        Array.from({ length: 12 }, (_, i) => Fp.create(BigInt(i + 3) ** 101n)) as Parameters<
           typeof Fp12.fromBigTwelve
         >[0]
       );
@@ -1813,6 +1873,40 @@ describe('BLS flag edge cases', () => {
     eql(bls12_381.G2.Point.BASE.isSmallOrder(), false);
     eql(bls12_381.G2.Point.ZERO.isSmallOrder(), true);
   });
+});
+
+it('BLS verify throws on misuse and returns false on undecodable bytes', () => {
+  const secretKey = privKeyNumToBytes(42n);
+  for (const [S, pubLen, sigLen] of [
+    [blsl, 48, 96],
+    [blss, 96, 48],
+  ] as const) {
+    const msg = S.hash(asciiToBytes('verify policy'));
+    const pub = S.getPublicKey(secretKey);
+    const sig = S.Signature.toBytes(S.sign(msg as any, secretKey) as any);
+    const pubBytes = pub.toBytes();
+    eql(pubBytes.length, pubLen);
+    eql(sig.length, sigLen);
+    const items = (publicKey: unknown) => [{ message: msg, publicKey }] as any;
+    eql(S.verify(sig, msg as any, pubBytes), true);
+    eql(S.verifyBatch(sig, items(pubBytes)), true);
+    // Correctly sized encodings that fail to decode are invalid.
+    const badSig = new Uint8Array(sigLen).fill(0xff);
+    const badPub = new Uint8Array(pubLen).fill(0xff);
+    eql(S.verify(badSig, msg as any, pubBytes), false);
+    eql(S.verify(sig, msg as any, badPub), false);
+    eql(S.verifyBatch(badSig, items(pubBytes)), false);
+    eql(S.verifyBatch(sig, items(badPub)), false);
+    // Wrong lengths and wrong types throw.
+    throws(() => S.verify(sig.subarray(1), msg as any, pubBytes), RangeError);
+    throws(() => S.verify(sig, msg as any, pubBytes.subarray(1)), RangeError);
+    throws(() => S.verifyBatch(sig.subarray(1), items(pubBytes)), RangeError);
+    throws(() => S.verifyBatch(sig, items(pubBytes.subarray(1))), RangeError);
+    throws(() => S.verify('00' as any, msg as any, pubBytes), TypeError);
+    throws(() => S.verify(sig, msg as any, '00' as any), TypeError);
+    throws(() => S.verify(sig, asciiToBytes('raw') as any, pubBytes));
+    throws(() => S.verifyBatch(sig, items('00')), TypeError);
+  }
 });
 
 it.runWhen(import.meta.url);

@@ -17,9 +17,11 @@
 /*! noble-curves - MIT License (c) 2022 Paul Miller (paulmillr.com) */
 import {
   aarray,
+  abool,
   abytes,
   notImplemented,
   randomBytes,
+  _getOwnOption,
   validateObject,
   type TArg,
   type TRet,
@@ -212,7 +214,7 @@ export type BlsPairing = {
 export type BlsPairingParams = {
   // MSB is always ignored and used as marker for length, otherwise leading zeros will be lost.
   // Can be different from `X` (seed) param.
-  /** Signed loop parameter used by the Miller loop. */
+  /** Miller-loop parameter magnitude, greater than 1. Its sign is set by `xNegative`. */
   ateLoopSize: bigint;
   /** Whether the signed Miller-loop parameter is negative. */
   xNegative: boolean;
@@ -356,12 +358,14 @@ export interface BlsSigs<P, S> {
   sign(hashedMessage: WeierstrassPoint<S>, secretKey: TArg<Uint8Array>): WeierstrassPoint<S>;
   /**
    * Verify one signature against one public key and hashed message.
-   * Malformed encoded signatures or keys may throw during point decoding; `false` means
-   * well-formed inputs failed the pairing equation.
+   * Wrongly typed inputs and encoded signatures or keys of the wrong length throw. Correctly sized
+   * encodings that fail to decode return `false`, as do inputs failing the pairing equation.
    * @param signature - Signature point or encoded signature.
    * @param message - Hashed message point.
    * @param publicKey - Public-key point or encoded key.
    * @returns Whether the signature is valid.
+   * @throws On wrong argument types. {@link TypeError}
+   * @throws On wrong encoded signature or public-key length. {@link RangeError}
    */
   verify(
     signature: WeierstrassPoint<S> | BLSInput,
@@ -370,10 +374,13 @@ export interface BlsSigs<P, S> {
   ): boolean;
   /**
    * Verify one aggregated signature against many `(message, publicKey)` pairs.
+   * Input errors are handled as in {@link BlsSigs.verify}.
    * @param signature - Aggregated signature.
    * @param items - Message/public-key pairs.
    * @returns Whether the aggregated signature is valid. Same-message aggregate verification still
    *   requires proof of possession or another rogue-key defense from the caller.
+   * @throws On wrong argument types. {@link TypeError}
+   * @throws On wrong encoded signature or public-key length. {@link RangeError}
    */
   verifyBatch: (
     signature: WeierstrassPoint<S> | BLSInput,
@@ -454,7 +461,9 @@ function createBlsPairing(
     'params'
   );
   const { Fp, Fr, Fp2, Fp12 } = fields;
-  const { twistType, ateLoopSize, xNegative, postPrecompute } = params;
+  const { twistType, ateLoopSize, xNegative } = params;
+  const postPrecompute = _getOwnOption(params as BlsPairingParams, 'postPrecompute');
+  if (ateLoopSize <= _1n) throw new RangeError('"params.ateLoopSize" expected magnitude > 1');
   type G1 = typeof G1.BASE;
   type G2 = typeof G2.BASE;
   const fp2 = (c0: Fp, c1: Fp): Fp2 => ({ c0, c1 });
@@ -644,6 +653,7 @@ function createBlsPairing(
   // Applies calculated precomputes
   type MillerInput = [Precompute, Fp, Fp][];
   function millerLoopBatch(pairs: MillerInput, withFinalExponent: boolean = false) {
+    abool(withFinalExponent, 'withFinalExponent');
     aarray<MillerInput[number]>(pairs, 'pairs', (pair, title) => {
       aarray(pair, title);
       if (pair.length !== 3) throw new TypeError(`"${title}" expected precompute tuple`);
@@ -668,6 +678,7 @@ function createBlsPairing(
   // Calculates product of multiple pairings
   // This up to x2 faster than just `map(({g1, g2})=>pairing({g1,g2}))`
   function pairingBatch(pairs: PairingInput[], withFinalExponent: boolean = true) {
+    abool(withFinalExponent, 'withFinalExponent');
     aarray<PairingInput>(pairs, 'pairs');
     const res: MillerInput = [];
     for (let i = 0; i < pairs.length; i++) {
@@ -700,7 +711,7 @@ function createBlsPairing(
   const lengths = {
     seed: getMinHashLength(Fr.ORDER),
   };
-  const rand = params.randomBytes === undefined ? randomBytes : params.randomBytes;
+  const rand = _getOwnOption(params as BlsPairingParams, 'randomBytes') ?? randomBytes;
   // Seeded calls deterministically reduce exactly `lengths.seed` bytes into `1..Fr.ORDER-1`;
   // omitting `seed` just fills that input buffer from the configured RNG first.
   const randomSecretKey = (seed?: TArg<Uint8Array>): TRet<Uint8Array> => {
@@ -749,6 +760,38 @@ function createBlsSig<P, S>(
   function normSig(point: SigPoint | BLSInput): SigPoint {
     return point instanceof SigPoint ? (point as SigPoint) : sigCoder.fromBytes(point);
   }
+  // Verification throws on wrong-length bytes but returns `undefined` for correctly sized bytes
+  // that fail to decode, so verify() can report them as invalid.
+  let pubLengths: number[] | undefined;
+  let sigLength: number | undefined;
+  function verifyPub(point: PubPoint | BLSInput): PubPoint | undefined {
+    if (point instanceof PubPoint) return point as PubPoint;
+    abytes(point, undefined, 'publicKey');
+    if (pubLengths === undefined) {
+      const B = PubPoint.BASE;
+      pubLengths = [B.toBytes(true).length, B.toBytes(false).length];
+    }
+    if (!pubLengths.includes(point.length))
+      throw new RangeError(
+        `"publicKey" expected Uint8Array of length ${pubLengths.join(' or ')}, got length=${point.length}`
+      );
+    try {
+      return PubPoint.fromBytes(point);
+    } catch {
+      return undefined;
+    }
+  }
+  function verifySig(point: SigPoint | BLSInput): SigPoint | undefined {
+    if (point instanceof SigPoint) return point as SigPoint;
+    abytes(point, undefined, 'signature');
+    if (sigLength === undefined) sigLength = sigCoder.toBytes(SigPoint.BASE).length;
+    abytes(point, sigLength, 'signature');
+    try {
+      return sigCoder.fromBytes(point);
+    } catch {
+      return undefined;
+    }
+  }
   // Sign/verify here take points already hashed onto the signature subgroup.
   // Raw bytes and points from the other subgroup must fail this constructor-brand
   // check before later validity checks run.
@@ -778,7 +821,6 @@ function createBlsSig<P, S>(
       try {
         sec = PubPoint.Fn.fromBytes(secretKey);
       } catch (error) {
-        // @ts-ignore
         throw new Error('invalid private key: ' + typeof secretKey, { cause: error });
       }
       return PubPoint.BASE.multiply(sec);
@@ -801,12 +843,12 @@ function createBlsSig<P, S>(
       unusedArg?: any
     ): boolean {
       if (unusedArg != null) throw new Error('verify() expects 3 arguments');
-      signature = normSig(signature);
-      publicKey = normPub(publicKey);
-      const P = publicKey.negate();
-      const G = PubPoint.BASE;
+      const S = verifySig(signature);
+      const PK = verifyPub(publicKey);
       const Hm = amsg(message);
-      const S = signature;
+      if (S === undefined || PK === undefined) return false;
+      const P = PK.negate();
+      const G = PubPoint.BASE;
       // This code was changed in 1.9.x:
       // Before it was G.negate() in G2, now it's always pubKey.negate
       // e(P, -Q)===e(-P, Q)==e(P, Q)^-1. Negate can be done anywhere (as long it is done once per pair).
@@ -826,9 +868,11 @@ function createBlsSig<P, S>(
       items: { message: SigPoint; publicKey: PubPoint | BLSInput }[]
     ): boolean {
       aNonEmpty(items);
-      const sig = normSig(signature);
+      const sig = verifySig(signature);
       const nMessages = items.map((i) => amsg(i.message));
-      const nPublicKeys = items.map((i) => normPub(i.publicKey));
+      const pubs = items.map((i) => verifyPub(i.publicKey));
+      if (sig === undefined || pubs.includes(undefined)) return false;
+      const nPublicKeys = pubs as PubPoint[];
       // NOTE: this works only for exact same object
       const messagePubKeyMap = new Map<SigPoint, PubPoint[]>();
       for (let i = 0; i < nPublicKeys.length; i++) {
@@ -845,7 +889,20 @@ function createBlsSig<P, S>(
       const G = PubPoint.BASE;
       try {
         for (const [msg, keys] of messagePubKeyMap) {
-          const groupPublicKey = keys.reduce((acc, msg) => acc.add(msg));
+          // A single key is validated by pairingBatch. Validate keys individually before
+          // grouping so an invalid key cannot disappear in the sum.
+          if (keys.length > 1) {
+            for (const key of keys) {
+              if (key.is0()) return false;
+              key.assertValidity();
+            }
+          }
+          const groupPublicKey = keys.reduce((acc, key) => acc.add(key));
+          if (keys.length > 1 && groupPublicKey.is0()) {
+            if (msg.is0()) return false;
+            msg.assertValidity();
+            continue; // Valid keys can cancel, leaving a neutral pairing term.
+          }
           paired.push(pair(groupPublicKey, msg));
         }
         paired.push(pair(G.negate(), sig));
@@ -922,7 +979,8 @@ export function blsBasic(
   params: TArg<BlsPairingParams>
 ): BlsCurvePair {
   // Fields are specific for curve, so for now we'll need to pass them with opts
-  const { Fp, Fr, Fp2, Fp6, Fp12 } = fields;
+  const { Fp, Fr, Fp2, Fp12 } = fields;
+  const Fp6 = _getOwnOption(fields as BlsFields, 'Fp6');
   // Point on G1 curve: (x, y)
   // const G1_Point = weierstrass(CURVE.G1, { Fn: Fr });
   const G1 = { Point: G1_Point };
@@ -954,7 +1012,7 @@ export function blsBasic(
       ateLoopSize: params.ateLoopSize,
       xNegative: params.xNegative,
       twistType: params.twistType,
-      postPrecompute: params.postPrecompute,
+      postPrecompute: _getOwnOption(params as BlsPairingParams, 'postPrecompute'),
     }),
     utils: Object.freeze({
       randomSecretKey,
@@ -981,7 +1039,7 @@ function blsHashers(
   // Missing map hooks intentionally fail closed via notImplemented on first hash use.
   const G1Hasher = createHasher(
     G1_Point,
-    hasherParams.mapToG1 === undefined ? notImplemented : hasherParams.mapToG1,
+    _getOwnOption(hasherParams as BlsHasherParams, 'mapToG1') ?? notImplemented,
     {
       ...hasherParams.hasherOpts,
       ...hasherParams.hasherOptsG1,
@@ -989,7 +1047,7 @@ function blsHashers(
   );
   const G2Hasher = createHasher(
     G2_Point,
-    hasherParams.mapToG2 === undefined ? notImplemented : hasherParams.mapToG2,
+    _getOwnOption(hasherParams as BlsHasherParams, 'mapToG2') ?? notImplemented,
     {
       ...hasherParams.hasherOpts,
       ...hasherParams.hasherOptsG2,
@@ -1054,7 +1112,7 @@ export function bls(
     G2_Point,
     false,
     base.G2.hashToCurve,
-    signatureCoders?.LongSignature
+    signatureCoders === undefined ? undefined : _getOwnOption(signatureCoders, 'LongSignature')
   );
   const shortSignatures = createBlsSig(
     pairingRes,
@@ -1062,7 +1120,7 @@ export function bls(
     G1_Point,
     true,
     base.G1.hashToCurve,
-    signatureCoders?.ShortSignature
+    signatureCoders === undefined ? undefined : _getOwnOption(signatureCoders, 'ShortSignature')
   );
   return Object.freeze({ ...base, longSignatures, shortSignatures });
 }

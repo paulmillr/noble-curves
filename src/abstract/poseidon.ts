@@ -7,7 +7,16 @@
  * @module
  */
 /*! noble-curves - MIT License (c) 2022 Paul Miller (paulmillr.com) */
-import { aarray, asafenumber, bitGet, validateObject, type TArg, type TRet } from '../utils.ts';
+import {
+  _getOwnOption,
+  aarray,
+  anumber,
+  bitGet,
+  bitLen,
+  validateObject,
+  type TArg,
+  type TRet,
+} from '../utils.ts';
 import { FpInvertBatch, FpPow, validateField, type IField } from './modular.ts';
 
 // Grain LFSR (Linear-Feedback Shift Register): https://eprint.iacr.org/2009/109.pdf
@@ -45,13 +54,16 @@ export type PoseidonBasicOpts = {
   roundsFull: number;
   /** Number of partial S-box rounds. */
   roundsPartial: number;
-  /** Whether to use the inverse S-box variant. */
+  /**
+   * Whether to use the inverse S-box variant. Only honoured by Grain constant generation:
+   * the permutation implements x^sboxPower S-boxes and rejects this flag.
+   */
   isSboxInverse?: boolean;
 };
 
 function assertValidPosOpts(opts: TArg<PoseidonBasicOpts>) {
   validateObject(opts as any, {}, {}, 'opts');
-  const { Fp, roundsFull } = opts;
+  const Fp = _getOwnOption(opts, 'Fp');
   validateField(Fp);
   validateObject(
     opts,
@@ -65,16 +77,20 @@ function assertValidPosOpts(opts: TArg<PoseidonBasicOpts>) {
     }
   );
   for (const k of ['t', 'roundsFull', 'roundsPartial'] as const) {
-    asafenumber(opts[k], k);
-    if (opts[k] < 1) throw new Error('invalid number ' + k);
+    anumber(opts[k], k);
+    if (opts[k] < 1) throw new RangeError('invalid number ' + k);
   }
+  const roundsFull = opts.roundsFull;
   // Poseidon splits full rounds as `R_F / 2`, then partial rounds, then `R_F / 2` again.
   if (roundsFull & 1) throw new Error('roundsFull is not even' + roundsFull);
 }
 
 function poseidonGrain(opts: TArg<PoseidonBasicOpts>) {
   assertValidPosOpts(opts);
-  const { Fp } = opts;
+  const Fp = _getOwnOption(opts, 'Fp');
+  // Grain `n` is the bit length of the prime, not `Fp.BITS`: the encoded width
+  // may be wider than the modulus (`Field(p, { BITS })`, ed448 fields).
+  const bits = bitLen(Fp.ORDER);
   const state = Array(80).fill(1);
   let pos = 0;
   const writeBits = (value: bigint, bitCount: number) => {
@@ -82,15 +98,15 @@ function poseidonGrain(opts: TArg<PoseidonBasicOpts>) {
   };
   const _0n = BigInt(0);
   const _1n = BigInt(1);
-  // The Grain seed layout is fixed-width: `Fp.BITS` and `t` use 12 bits,
+  // The Grain seed layout is fixed-width: `bits` and `t` use 12 bits,
   // `roundsFull` and `roundsPartial` use 10, so larger values are truncated here.
   // This is intentional for compatibility with snarkVM / arkworks PoseidonGrainLFSR:
   // they write the same fixed-width seed fields without range checks, then still consume
   // the LFSR using the caller-provided round count for ARK/MDS generation.
   // Normalizing or rejecting here would diverge from those implementations.
   writeBits(_1n, 2); // prime field
-  writeBits(opts.isSboxInverse ? _1n : _0n, 4); // b2..b5
-  writeBits(BigInt(Fp.BITS), 12); // b6..b17
+  writeBits(_getOwnOption(opts, 'isSboxInverse') ? _1n : _0n, 4); // b2..b5
+  writeBits(BigInt(bits), 12); // b6..b17
   writeBits(BigInt(opts.t), 12); // b18..b29
   writeBits(BigInt(opts.roundsFull), 10); // b30..b39
   writeBits(BigInt(opts.roundsPartial), 10); // b40..b49
@@ -101,7 +117,7 @@ function poseidonGrain(opts: TArg<PoseidonBasicOpts>) {
     for (let i = 0; i < count; i++) {
       while (true) {
         let num = _0n;
-        for (let i = 0; i < Fp.BITS; i++) {
+        for (let i = 0; i < bits; i++) {
           num <<= _1n;
           if (getBit()) num |= _1n;
         }
@@ -144,10 +160,10 @@ export function grainGenConstants(
   skipMDS: number = 0
 ): PoseidonConstants {
   assertValidPosOpts(opts);
-  const { Fp, t, roundsFull, roundsPartial } = opts;
+  const { t, roundsFull, roundsPartial } = opts;
+  const Fp = _getOwnOption(opts, 'Fp');
   // `skipMDS` counts how many candidate matrices to discard before taking one.
-  asafenumber(skipMDS, 'skipMDS');
-  if (skipMDS < 0) throw new Error('invalid number skipMDS');
+  anumber(skipMDS, 'skipMDS');
   const rounds = roundsFull + roundsPartial;
   // `sboxPower` is carried in the opts shape for Poseidon compatibility, but
   // Grain constant generation here only depends on field/size/round counts/inverse flag.
@@ -216,8 +232,18 @@ export function validateOpts(opts: TArg<PoseidonOpts>): TRet<
   // This only normalizes shapes and field membership for the provided constants;
   // it does not prove the stronger MDS/security criteria discussed in the specs.
   assertValidPosOpts(opts);
-  const { Fp, mds, reversePartialPowIdx: rev, roundConstants: rc } = opts;
-  const { roundsFull, roundsPartial, sboxPower, t } = opts;
+  // Read optional / undeclared fields as own properties: Object.prototype pollution is ignored.
+  const Fp = _getOwnOption(opts, 'Fp');
+  const mds = _getOwnOption(opts, 'mds');
+  const rev = _getOwnOption(opts, 'reversePartialPowIdx');
+  const rc = _getOwnOption(opts, 'roundConstants');
+  const isSboxInverse = _getOwnOption(opts, 'isSboxInverse');
+  const sboxPower = _getOwnOption(opts, 'sboxPower');
+  const { roundsFull, roundsPartial, t } = opts;
+
+  // Only x^sboxPower S-boxes are implemented; reject x^-1 instead of silently running x^sboxPower
+  // on constants that were generated for the inverse variant.
+  if (isSboxInverse) throw new RangeError('isSboxInverse is not supported by poseidon permutation');
 
   // MDS is TxT matrix
   aarray(mds, 'opts.mds');
@@ -265,6 +291,8 @@ export function validateOpts(opts: TArg<PoseidonOpts>): TRet<
 
   return Object.freeze({
     ...opts,
+    Fp,
+    sboxPower,
     rounds,
     sboxFn,
     roundConstants: freezeRows(roundConstants),
@@ -298,14 +326,15 @@ export function validateOpts(opts: TArg<PoseidonOpts>): TRet<
  * ```
  */
 export function splitConstants(rc: bigint[], t: number): bigint[][] {
-  asafenumber(t, 't');
-  if (t < 1) throw new Error('poseidonSplitConstants: invalid t');
+  anumber(t, 't');
+  if (t < 1) throw new RangeError('poseidonSplitConstants: invalid t');
   if (!Array.isArray(rc) || rc.length % t) throw new Error('poseidonSplitConstants: invalid rc');
   const res = [];
   let tmp = [];
   for (let i = 0; i < rc.length; i++) {
     const c = rc[i];
-    if (typeof c !== 'bigint') throw new Error('invalid bigint=' + c);
+    if (typeof c !== 'bigint')
+      throw new TypeError('"rc[' + i + ']" expected bigint, got type=' + typeof c);
     tmp.push(c);
     if (tmp.length === t) {
       res.push(tmp);
@@ -346,7 +375,7 @@ export function poseidon(opts: TArg<PoseidonOpts>): PoseidonFn {
   const _opts = validateOpts(opts);
   const { Fp, mds, roundConstants, rounds: totalRounds, roundsPartial, sboxFn, t } = _opts;
   const halfRoundsFull = _opts.roundsFull / 2;
-  const partialIdx = _opts.reversePartialPowIdx ? t - 1 : 0;
+  const partialIdx = _getOwnOption(_opts, 'reversePartialPowIdx') ? t - 1 : 0;
   const poseidonRound = (values: bigint[], isFull: boolean, idx: number) => {
     const rc = roundConstants[idx];
     if (isFull) values = values.map((i, j) => sboxFn(Fp.add(i, rc[j])));
@@ -368,7 +397,9 @@ export function poseidon(opts: TArg<PoseidonOpts>): PoseidonFn {
     values = values.slice();
     for (let j = 0; j < values.length; j++) {
       const i = values[j];
-      if (typeof i !== 'bigint') throw new Error('invalid bigint=' + i);
+      // State is often secret: report the position, never the value.
+      if (typeof i !== 'bigint')
+        throw new TypeError('"values[' + j + ']" expected bigint, got type=' + typeof i);
       values[j] = Fp.create(i);
     }
     let lastRound = 0;
@@ -420,8 +451,8 @@ export class PoseidonSponge {
 
   constructor(Fp: IField<bigint>, rate: number, capacity: number, hash: PoseidonFn) {
     validateField(Fp);
-    asafenumber(rate, 'rate');
-    asafenumber(capacity, 'capacity');
+    anumber(rate, 'rate');
+    anumber(capacity, 'capacity');
     if (typeof hash !== 'function')
       throw new TypeError('"hash" expected function, got type=' + typeof hash);
     if (hash.roundConstants !== undefined) aarray(hash.roundConstants, 'hash.roundConstants');
@@ -448,8 +479,12 @@ export class PoseidonSponge {
   }
   absorb(input: bigint[]): void {
     if (!Array.isArray(input)) throw new Error('invalid input: expected array');
-    for (const i of input)
-      if (typeof i !== 'bigint' || !this.Fp.isValid(i)) throw new Error('invalid input: ' + i);
+    // Inputs are often secret preimages: report the position, never the value.
+    for (let i = 0; i < input.length; i++) {
+      const n = input[i];
+      if (typeof n !== 'bigint') throw new TypeError('invalid input at index ' + i);
+      if (!this.Fp.isValid(n)) throw new RangeError('invalid input at index ' + i);
+    }
     for (let i = 0; i < input.length;) {
       if (!this.isAbsorbing || this.pos === this.rate) {
         this.process();
@@ -466,8 +501,7 @@ export class PoseidonSponge {
   squeeze(count: number): bigint[] {
     // Rust oracles use unsigned counts. In JS we keep `squeeze(0) => []` for
     // compatibility, but still reject negative/fractional counts explicitly.
-    asafenumber(count, 'count');
-    if (count < 0) throw new Error('invalid number count');
+    anumber(count, 'count');
     const res: bigint[] = [];
     while (res.length < count) {
       if (this.isAbsorbing || this.pos === this.rate) {
@@ -503,13 +537,11 @@ export type PoseidonSpongeOpts = Omit<PoseidonOpts, 't'> & {
 };
 
 const spongeShape = (rate: number, capacity: number) => {
-  asafenumber(rate, 'rate');
-  asafenumber(capacity, 'capacity');
+  // Negative capacity could keep `rate + capacity` coherent with a nonsensical sponge shape.
+  anumber(rate, 'rate');
+  anumber(capacity, 'capacity');
   // A sponge with zero rate cannot absorb or squeeze any field elements.
-  if (rate < 1) throw new Error('invalid number rate');
-  // Negative capacity can accidentally keep `rate + capacity` coherent while still
-  // producing a nonsensical sponge shape.
-  if (capacity < 0) throw new Error('invalid number capacity');
+  if (rate < 1) throw new RangeError('invalid number rate');
   return rate + capacity;
 };
 
@@ -546,11 +578,12 @@ const spongeShape = (rate: number, capacity: number) => {
  */
 export function poseidonSponge(opts: TArg<PoseidonSpongeOpts>): TRet<() => PoseidonSponge> {
   validateObject(opts as any, {}, {}, 'opts');
-  const { rate, capacity } = opts;
+  const rate = _getOwnOption(opts, 'rate');
+  const capacity = _getOwnOption(opts, 'capacity');
   const t = spongeShape(rate, capacity);
   // Re-use one hash instance between sponge instances; isolation depends on
   // poseidon(...) itself staying immutable and not carrying mutable call state.
   const hash = poseidon({ ...opts, t });
-  const { Fp } = opts;
+  const Fp = _getOwnOption(opts, 'Fp');
   return (() => new PoseidonSponge(Fp, rate, capacity, hash)) as TRet<() => PoseidonSponge>;
 }

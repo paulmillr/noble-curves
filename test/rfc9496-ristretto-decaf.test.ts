@@ -2,12 +2,34 @@ import { sha512 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { describe, it } from '@paulmillr/jsbt/test.js';
 import { deepStrictEqual as eql, throws } from 'node:assert';
-import { ed25519ctx, ristretto255, ristretto255_hasher } from '../src/ed25519.ts';
+import {
+  ED25519_TORSION_SUBGROUP,
+  ed25519,
+  ed25519ctx,
+  ristretto255,
+  ristretto255_hasher,
+} from '../src/ed25519.ts';
 import { decaf448, decaf448_hasher, ed448 } from '../src/ed448.ts';
 import { asciiToBytes, bytesToNumberLE } from '../src/utils.ts';
 
 const RistrettoPoint = ristretto255.Point;
 const DecafPoint = decaf448.Point;
+
+it('prime-order wrappers validate subgroup membership and exclude the identity', () => {
+  const ristrettoTorsion = ed25519.Point.fromHex(ED25519_TORSION_SUBGROUP[1]).toAffine();
+  throws(() => RistrettoPoint.fromAffine(ristrettoTorsion).assertValidity(), /subgroup/);
+  throws(() => DecafPoint.fromAffine({ x: 1n, y: 0n }).assertValidity(), /subgroup/);
+  for (const Point of [RistrettoPoint, DecafPoint]) {
+    const point = Point.fromBytes(Point.BASE.toBytes());
+    point.assertValidity();
+    eql(point.isSmallOrder(), false);
+    const sum = point.add(Point.fromBytes(point.negate().toBytes()) as never);
+    for (const identity of [Point.ZERO, Point.fromBytes(Point.ZERO.toBytes()), sum]) {
+      eql(identity.isSmallOrder(), true);
+      throws(() => identity.assertValidity(), /ZERO/);
+    }
+  }
+});
 
 describe('ristretto255', () => {
   it('follow the byte encodings of small multiples', () => {
@@ -426,6 +448,12 @@ describe('decaf448', () => {
           .toBytes()
       ),
       '1287dea7519af966cf537a58f614e8b39b93a7c0b989bcdb4f94af8f2573ab59589accb0d2a2097b5f30c1d721619470f21e78613bbfc4b6'
+    );
+    // DST > 255 bytes takes RFC 9380 5.3.3 oversize-DST path, where compressed DST
+    // length is ceil(2*k/8): hashToScalar must use decaf448 k=224, like hashToCurve
+    eql(
+      decaf448_hasher.hashToScalar(asciiToBytes('hello'), { DST: new Uint8Array(256).fill(0x41) }),
+      0x213b58f17151ca838e28b01364243bd959c3ef36109359a97deca567e84dd50e6f7bc3a313ed3415bf7e1645f750b3228adde064f2ed2287n
     );
 
     const p = DecafPoint.BASE.multiply(5n);

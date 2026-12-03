@@ -123,17 +123,11 @@ export const secp256k1: ECDSA = /* @__PURE__ */ ecdsa(Pointk1, sha256);
 
 // Schnorr signatures are superior to ECDSA from above. Below is Schnorr-specific BIP0340 code.
 // https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki
-/** An object mapping tags to their tagged hash prefix of [SHA256(tag) | SHA256(tag)] */
-const TAGGED_HASH_PREFIXES: { [tag: string]: Uint8Array } = Object.create(null);
 // BIP-340 phrases tags as UTF-8, but all current standardized names here are 7-bit ASCII.
+// Public callers can supply arbitrary tags, so compute the prefix without retaining it.
 function taggedHash(tag: string, ...messages: TArg<Uint8Array[]>): TRet<Uint8Array> {
-  let tagP = TAGGED_HASH_PREFIXES[tag];
-  if (tagP === undefined) {
-    const tagH = sha256(asciiToBytes(tag));
-    tagP = concatBytes(tagH, tagH);
-    TAGGED_HASH_PREFIXES[tag] = tagP;
-  }
-  return sha256(concatBytes(tagP, ...messages)) as TRet<Uint8Array>;
+  const tagH = sha256(asciiToBytes(tag));
+  return sha256(concatBytes(tagH, tagH, ...messages)) as TRet<Uint8Array>;
 }
 
 // ECDSA compact points are 33-byte. Schnorr is 32: we strip first byte 0x02 or 0x03
@@ -230,7 +224,8 @@ function schnorrVerify(
   publicKey: TArg<Uint8Array>
 ): boolean {
   const { Fp, Fn, BASE } = Pointk1;
-  const sig = abytes(signature, 64, 'signature');
+  // The parsed r and hashed r must come from the same byte snapshot.
+  const sig = copyBytes(abytes(signature, 64, 'signature'));
   const m = abytes(message, undefined, 'message');
   const pub = abytes(publicKey, 32, 'publicKey');
   try {
@@ -447,6 +442,10 @@ export const secp256k1_FROST: TRet<FROST> = /* @__PURE__ */ (() =>
   }))();
 
 // Taproot utils
+function parseFrostPoint(bytes: TArg<Uint8Array>): PointType<bigint> {
+  return Pointk1.fromBytes(abytes(bytes, 33, 'point'));
+}
+
 // `undefined` means "disable TapTweak entirely"; callers that want the BIP-341/BIP-386 empty
 // merkle root must pass `new Uint8Array(0)` explicitly.
 function tweak(point: PointType<bigint>, merkleRoot?: TArg<Uint8Array>): bigint {
@@ -459,22 +458,22 @@ function tweak(point: PointType<bigint>, merkleRoot?: TArg<Uint8Array>): bigint 
   return t;
 }
 function frostPubToEvenY(pub: TArg<FrostPublic>): TRet<FrostPublic> {
-  const VK = Pointk1.fromBytes(pub.commitments[0]);
+  const VK = parseFrostPoint(pub.commitments[0]);
   // Keep aliasing on the already-even path so wrapper callers can skip unnecessary cloning.
   if (hasEven(VK.y)) return pub as TRet<FrostPublic>;
   return {
     signers: { min: pub.signers.min, max: pub.signers.max },
-    commitments: pub.commitments.map((i) => Pointk1.fromBytes(i).negate().toBytes()),
+    commitments: pub.commitments.map((i) => parseFrostPoint(i).negate().toBytes()),
     verifyingShares: Object.fromEntries(
       Object.entries(pub.verifyingShares).map(([k, v]) => [
         k,
-        Pointk1.fromBytes(v).negate().toBytes(),
+        parseFrostPoint(v).negate().toBytes(),
       ])
     ),
   } as TRet<FrostPublic>;
 }
 function frostSecretToEvenY(s: TArg<FrostSecret>, pub: TArg<FrostPublic>): TRet<FrostSecret> {
-  const VK = Pointk1.fromBytes(pub.commitments[0]);
+  const VK = parseFrostPoint(pub.commitments[0]);
   // Keep aliasing on the already-even path so wrapper callers can preserve package identity.
   if (hasEven(VK.y)) return s as TRet<FrostSecret>;
   const Fn = Pointk1.Fn;
@@ -503,7 +502,7 @@ function frostTweakSecret(
   const Fn = Pointk1.Fn;
   const keyPackage = frostSecretToEvenY(s, pub);
   const evenPub = frostPubToEvenY(pub);
-  const t = tweak(Pointk1.fromBytes(evenPub.commitments[0]), merkleRoot);
+  const t = tweak(parseFrostPoint(evenPub.commitments[0]), merkleRoot);
   const signingShare = Fn.toBytes(Fn.add(Fn.fromBytes(keyPackage.signingShare), t));
   return {
     identifier: keyPackage.identifier,
@@ -516,20 +515,20 @@ function frostTweakPublic(
   merkleRoot?: TArg<Uint8Array>
 ): TRet<FrostPublic> {
   const PKPackage = frostPubToEvenY(pub);
-  const t = tweak(Pointk1.fromBytes(PKPackage.commitments[0]), merkleRoot);
+  const t = tweak(parseFrostPoint(PKPackage.commitments[0]), merkleRoot);
   // Disabled TapTweak (t=0): return the even-Y-normalized package as-is. multiply() rejects
   // zero scalars, and adding [0]G would be a no-op anyway.
   if (t === _0n) return PKPackage;
   const tp = Pointk1.BASE.multiply(t);
   const commitments = PKPackage.commitments.map((c, i) =>
-    (i === 0 ? Pointk1.fromBytes(c).add(tp) : Pointk1.fromBytes(c)).toBytes()
+    (i === 0 ? parseFrostPoint(c).add(tp) : parseFrostPoint(c)).toBytes()
   );
   // Only transform explicit participant entries. Inherited enumerable properties are not shares,
   // and Object.fromEntries defines `__proto__` as data instead of invoking its legacy setter.
   const verifyingShares: Record<string, Uint8Array> = Object.fromEntries(
     Object.entries(PKPackage.verifyingShares).map(([k, share]) => [
       k,
-      Pointk1.fromBytes(share).add(tp).toBytes(),
+      parseFrostPoint(share).add(tp).toBytes(),
     ])
   );
   return {
@@ -562,9 +561,15 @@ export const schnorr_FROST: TRet<FROST> = /* @__PURE__ */ (() =>
     // Taproot related hacks
     parsePublicKey(publicKey) {
       // External Taproot keys are x-only, but local key packages still use compressed points.
-      if (publicKey.length === 32) return lift_x(bytesToNumberBE(publicKey));
-      if (publicKey.length === 33) return Pointk1.fromBytes(publicKey);
-      throw new Error(`expected x-only or compressed public key, got length=${publicKey.length}`);
+      const len = publicKey.length;
+      if (len !== 32 && len !== 33)
+        throw new RangeError(`expected x-only or compressed public key, got length=${len}`);
+      // Undecodable keys of a supported length map to the identity, which verify() rejects.
+      try {
+        return len === 32 ? lift_x(bytesToNumberBE(publicKey)) : Pointk1.fromBytes(publicKey);
+      } catch {
+        return Pointk1.ZERO;
+      }
     },
     adjustScalar(n: bigint) {
       const PK = Pointk1.BASE.multiply(n);

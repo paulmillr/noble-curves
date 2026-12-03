@@ -305,6 +305,12 @@ it('poseidonperm_x5_254_3', () => {
       0x0e7ae82e40091e63cbd4f16a6d16310b3729d4b6e138fcf54110e2867045a30cn,
     ]
   );
+  // Grain constants depend on bitLen(p) only, not on the encoded width of the field
+  for (const F of [Fp, mod.Field(Fp.ORDER, { BITS: 256 })]) {
+    const grain = poseidon.grainGenConstants({ Fp: F, t, roundsFull: 8, roundsPartial: 57 });
+    eql(grain.mds, mds);
+    eql(grain.roundConstants, roundConstants);
+  }
 });
 
 it('poseidonperm_x5_254_5', () => {
@@ -427,6 +433,13 @@ it('poseidon validation and small sponge edge cases', () => {
   // sboxPower is typed optional but required at runtime: {3, 5, 7, 17} only.
   const { sboxPower: _unused, ...noSbox } = okOpts;
   throws(() => poseidon.poseidon(noSbox as any), /invalid sboxPower/);
+  // isSboxInverse selects the x^-1 S-box, which the permutation does not implement: it must be
+  // rejected instead of silently computing x^sboxPower.
+  throws(() => poseidon.poseidon({ ...okOpts, isSboxInverse: true }), /not supported/);
+  eql(
+    poseidon.poseidon({ ...okOpts, isSboxInverse: false })([3n, 5n]),
+    poseidon.poseidon(okOpts)([3n, 5n])
+  );
   // Round constants must be canonical, unlike MDS entries (which are reduced via Fp.create).
   throws(
     () =>
@@ -443,19 +456,32 @@ it('poseidon validation and small sponge edge cases', () => {
 
   const FpBls =
     mod.Field(52435875175126190479447740508185965837690552500527637822603658699938581184513n);
-  throws(() =>
-    poseidon.grainGenConstants({ Fp: FpBls, t: 3, roundsFull: 8, roundsPartial: 31 }, -1)
+  const grainOpts = { Fp: FpBls, t: 3, roundsFull: 8, roundsPartial: 31 };
+  throws(() => poseidon.grainGenConstants(grainOpts, -1), RangeError);
+  throws(() => poseidon.grainGenConstants(grainOpts, 0.5), RangeError);
+  throws(() => poseidon.grainGenConstants(grainOpts, '0' as never), TypeError);
+  throws(() => poseidon.grainGenConstants({ ...grainOpts, t: -3 }), RangeError);
+  throws(() => poseidon.grainGenConstants({ ...grainOpts, roundsPartial: 0 }), RangeError);
+  throws(() => poseidon.grainGenConstants({ ...grainOpts, isSboxInverse: 1 as never }), TypeError);
+  throws(() => poseidon.grainGenConstants(null as never), TypeError);
+
+  throws(() => poseidon.splitConstants([1n, 2n, 3n], 0), RangeError);
+  throws(() => poseidon.splitConstants([1n, 2n, 3n, 4n], -2), RangeError);
+  throws(() => poseidon.splitConstants([1n, 2n, 3n], 1.5), RangeError);
+  throws(
+    () => hash(new Array(2) as any),
+    /^TypeError: "values\[0\]" expected bigint, got type=undefined$/
   );
-  throws(() =>
-    poseidon.grainGenConstants({ Fp: FpBls, t: 3, roundsFull: 8, roundsPartial: 31 }, 0.5)
+  // Rejected values may be secret: errors name the position, not the value.
+  throws(
+    () => hash([1n, '12345' as any]),
+    /^TypeError: "values\[1\]" expected bigint, got type=string$/
   );
 
-  throws(() => poseidon.splitConstants([1n, 2n, 3n], 0));
-  throws(() => poseidon.splitConstants([1n, 2n, 3n, 4n], -2));
-  throws(() => poseidon.splitConstants([1n, 2n, 3n], 1.5));
-  throws(() => hash(new Array(2) as any), /invalid bigint=undefined/);
-
-  throws(() => poseidon.splitConstants([1n, 2n, '3' as any, 4n], 2));
+  throws(
+    () => poseidon.splitConstants([1n, 2n, '3' as any, 4n], 2),
+    /^TypeError: "rc\[2\]" expected bigint, got type=string$/
+  );
 
   const spongeHash = poseidon.poseidon({
     Fp,
@@ -480,8 +506,9 @@ it('poseidon validation and small sponge edge cases', () => {
   const copy = sponge.clone();
   eql(copy.squeeze(1), sponge.squeeze(1), 'clone squeezing mode');
 
-  throws(() => new poseidon.PoseidonSponge(Fp, 0, 1, spongeHash));
-  throws(() => new poseidon.PoseidonSponge(Fp, 1, -1, spongeHash), /invalid number capacity/);
+  throws(() => new poseidon.PoseidonSponge(Fp, 0, 1, spongeHash), RangeError);
+  throws(() => new poseidon.PoseidonSponge(Fp, 1, -1, spongeHash), RangeError);
+  throws(() => new poseidon.PoseidonSponge(Fp, '2' as never, 1, spongeHash), TypeError);
   throws(
     () => new poseidon.PoseidonSponge(Fp, 1, 1, spongeHash),
     /invalid sponge width: expected 3, got 2/
@@ -521,19 +548,28 @@ it('poseidon validation and small sponge edge cases', () => {
           [0n, 0n],
         ],
       }),
-    /invalid number capacity/
+    RangeError
   );
 
   eql(new poseidon.PoseidonSponge(Fp, 2, 1, spongeHash).squeeze(0), []);
-  throws(() => new poseidon.PoseidonSponge(Fp, 2, 1, spongeHash).squeeze(-1));
-  throws(() => new poseidon.PoseidonSponge(Fp, 2, 1, spongeHash).squeeze(1.5));
+  for (const bad of [-1, 1.5, NaN])
+    throws(() => new poseidon.PoseidonSponge(Fp, 2, 1, spongeHash).squeeze(bad), RangeError);
+  throws(() => new poseidon.PoseidonSponge(Fp, 2, 1, spongeHash).squeeze('1' as never), TypeError);
 
   const identityHash = Object.assign((state: bigint[]) => state.slice(), {
     roundConstants: [[0n, 0n]],
   });
   const identitySponge = new poseidon.PoseidonSponge(Fp, 1, 1, identityHash);
   throws(() => identitySponge.absorb(new Set([1n]) as never), /expected array/);
-  throws(() => identitySponge.absorb([17n]), /invalid input/, 'sponge rejects non-canonical');
+  throws(() => identitySponge.absorb([17n]), RangeError, 'sponge rejects non-canonical');
+  throws(() => identitySponge.absorb([1 as never]), TypeError, 'sponge rejects non-bigint');
+  // Rejected values may be secret: errors name the position, not the value.
+  throws(() => identitySponge.absorb([1n, 12345n]), /^RangeError: invalid input at index 1$/);
+  throws(
+    () => identitySponge.absorb([1n, 2n, '12345' as any]),
+    /^TypeError: invalid input at index 2$/
+  );
+  throws(() => identitySponge.absorb(new Array(1)), /^TypeError: invalid input at index 0$/);
 
   const t = 3;
   const roundsFull = 8;

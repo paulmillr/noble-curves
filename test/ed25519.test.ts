@@ -267,7 +267,9 @@ describe('ed25519', () => {
       throws(() => ed.Point.BASE.subtract({ negate: () => ed.Point.ZERO } as any));
 
       const t = 81718630521762619991978402609047527194981150691135404693881672112315521837062n;
-      const malformedPoint = Point.fromAffine({ x: t, y: t });
+      throws(() => Point.fromAffine({ x: t, y: t }), /coordinate/);
+      const reduced = Point.Fp.create(t);
+      const malformedPoint = Point.fromAffine({ x: reduced, y: reduced });
       throws(() => malformedPoint.assertValidity());
       throws(() => new ed.Point(0n, 0n, 0n, 0n));
       throws(() => new ed.Point(1n, 1n, 0n, 1n));

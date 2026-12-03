@@ -1,5 +1,5 @@
 import { describe, it } from '@paulmillr/jsbt/test.js';
-import { deepStrictEqual, notDeepStrictEqual, rejects, throws } from 'node:assert';
+import { deepStrictEqual, notDeepStrictEqual, notStrictEqual, rejects, throws } from 'node:assert';
 import { ed25519, x25519 } from '../src/ed25519.ts';
 import { ed448, x448 } from '../src/ed448.ts';
 import { p256, p384, p521 } from '../src/nist.ts';
@@ -137,6 +137,81 @@ describe('webcrypto', () => {
     });
     deepStrictEqual(shared.length, 32);
     deepStrictEqual(await webcrypto.p256.utils.convertSecretKey(ecdhJwk, 'jwk', 'raw'), secretKey);
+    // `use: 'enc'` (no key_ops) routes to ECDH like getPublicKey(); ECDSA import would reject it.
+    const { key_ops: _ops, ...base } = ecdhJwk;
+    const encJwk = { ...base, use: 'enc' };
+    deepStrictEqual(await webcrypto.p256.utils.convertSecretKey(encJwk, 'jwk', 'raw'), secretKey);
+    deepStrictEqual(
+      await webcrypto.p256.getPublicKey(encJwk, { formatSec: 'jwk', formatPub: 'raw' }),
+      await webcrypto.p256.getPublicKey(base, { formatSec: 'jwk', formatPub: 'raw' })
+    );
+  });
+
+  it('getPublicKey imports JWK input and returns platform-exported public fields', async () => {
+    const web = webcrypto.p256;
+    const formats = { formatSec: 'jwk', formatPub: 'jwk' } as const;
+    const jwk = (await web.utils.randomSecretKey('jwk')) as Record<string, unknown>;
+    const result = await web.getPublicKey(
+      { ...jwk, kid: 'sample', key_ops: ['deriveBits'] },
+      formats
+    );
+    const { d, x, y, kid } = result as Record<string, unknown>;
+    deepStrictEqual([d, x, y, kid], [undefined, jwk.x, jwk.y, undefined]);
+    await rejects(() => web.getPublicKey(new Uint8Array(32), formats));
+    await rejects(() => web.getPublicKey({ ...jwk, crv: 'P-384' }, formats));
+  });
+
+  it('derives public keys from restricted signing and ECDH JWKs', async () => {
+    const web = webcrypto.p256;
+    for (const [name, use, usages] of [
+      ['ECDSA', 'sig', ['sign', 'verify']],
+      ['ECDH', 'enc', ['deriveBits']],
+    ] as const) {
+      const { publicKey, privateKey } = await crypto.subtle.generateKey(
+        { name, namedCurve: 'P-256' },
+        true,
+        [...usages]
+      );
+      const jwk = { ...(await crypto.subtle.exportKey('jwk', privateKey)), use, ext: false };
+      for (const formatPub of ['raw', 'spki', 'jwk'] as const) {
+        const actual = await web.getPublicKey(jwk, { formatSec: 'jwk', formatPub });
+        const expected = await crypto.subtle.exportKey(formatPub, publicKey);
+        deepStrictEqual(
+          actual,
+          formatPub === 'jwk' ? expected : new Uint8Array(expected as ArrayBuffer)
+        );
+      }
+      deepStrictEqual(jwk.ext, false);
+      deepStrictEqual(jwk.key_ops, [usages[0]]);
+    }
+  });
+
+  it('verify throws on wrong signature length and rejects null options', async () => {
+    for (const [web, sigLen] of [
+      [webcrypto.p256, 64],
+      [webcrypto.p384, 96],
+      [webcrypto.p521, 132],
+      [webcrypto.ed25519, 64],
+    ] as const) {
+      if (!(await web.isSupported())) continue;
+      const msg = new Uint8Array(32).fill(1);
+      const { secretKey, publicKey } = await web.keygen();
+      const sig = await web.sign(msg, secretKey);
+      deepStrictEqual(sig.length, sigLen);
+      deepStrictEqual(await web.verify(sig, msg, publicKey), true);
+      deepStrictEqual(await web.verify(new Uint8Array(sigLen), msg, publicKey), false);
+      await rejects(() => web.verify(sig.subarray(1), msg, publicKey), RangeError);
+      await rejects(() => web.verify(new Uint8Array(sigLen + 8), msg, publicKey), RangeError);
+      await rejects(() => web.verify('00' as never, msg, publicKey), TypeError);
+      await rejects(() => web.verify(sig, msg, publicKey, null as never), TypeError);
+      await rejects(() => web.verify(sig, msg, publicKey, { formatPub: null as never }), TypeError);
+      await rejects(() => web.sign(msg, secretKey, null as never), TypeError);
+      await rejects(() => web.getPublicKey(secretKey, null as never), TypeError);
+    }
+    await rejects(
+      () => webcrypto.x25519.getSharedSecret(new Uint8Array(32), new Uint8Array(32), null as never),
+      TypeError
+    );
   });
 
   it('snapshots deferred byte inputs at invocation time, including Buffers', async () => {
@@ -189,9 +264,6 @@ describe('webcrypto', () => {
       formatSec: 'pkcs8',
       formatPub: 'jwk',
     });
-    // Exported JWKs currently reuse an internal usage array; isolate the mutable test fixtures.
-    bobJwk.key_ops = bobJwk.key_ops.slice();
-    malloryJwk.key_ops = malloryJwk.key_ops.slice();
     const pendingPeer = web.getSharedSecret(alice.secretKey, bobJwk, {
       formatSec: 'pkcs8',
       formatPub: 'jwk',
@@ -209,6 +281,23 @@ describe('webcrypto', () => {
     formats.formatSec = 'raw';
     formats.formatPub = 'raw';
     deepStrictEqual(await pendingFormats, expected);
+  });
+
+  it('exported JWK key_ops is a copy of the internal usage array', async () => {
+    const web = webcrypto.p256;
+    deepStrictEqual(await web.isSupported(), true);
+    const { secretKey, publicKey } = await web.keygen();
+    const msg = Uint8Array.of(1, 2, 3);
+    const sig = await web.sign(msg, secretKey);
+    deepStrictEqual(await web.verify(sig, msg, publicKey), true);
+    const jwk: any = await web.getPublicKey(secretKey, { formatPub: 'jwk' });
+    deepStrictEqual(jwk.key_ops, ['verify']);
+    // Editing key_ops of an exported JWK must not affect the wrapper or other exported JWKs
+    jwk.key_ops.push('deriveBits');
+    deepStrictEqual(await web.verify(sig, msg, publicKey), true);
+    const jwk2: any = await web.getPublicKey(secretKey, { formatPub: 'jwk' });
+    deepStrictEqual(jwk2.key_ops, ['verify']);
+    notStrictEqual(jwk2.key_ops, jwk.key_ops);
   });
 
   it('raw private-key and local hex validation', async () => {

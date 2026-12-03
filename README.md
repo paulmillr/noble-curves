@@ -379,6 +379,17 @@ then derive final participant keys - see `DKG.round1` / `round2` / `round3` usag
 The library implements the cryptographic steps, not the surrounding application protocol:
 callers still need authenticated communication, coordination, retries, session handling, and policy.
 
+Applications must agree on a participant roster, threshold, and session before starting DKG. Use
+reliable broadcast for round-one packages so every participant receives the same values or aborts.
+Before calling `DKG.round2()`, authenticate each package against the sender's identity in the agreed
+roster and bind it to the session. The proof of knowledge establishes control of a commitment, so
+the application must establish the sender's identity separately. With TLS terminating at a relay,
+participants still need end-to-end sender authentication. Send round-two shares over end-to-end
+authenticated, confidential channels.
+
+Pass the full roster as `DKG.round2(secret, others, identifiers)` to enforce membership, including
+the local participant. Sender authentication is required with or without the roster argument.
+
 ### poseidon: Poseidon hash
 
 Implements [Poseidon](https://www.poseidon-hash.info) ZK-friendly hash:

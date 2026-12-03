@@ -7,6 +7,7 @@
 import {
   abignumber,
   abytes,
+  anumber,
   asafenumber,
   astring,
   bytesToNumberBE,
@@ -175,7 +176,7 @@ const _DER: IDER = {
     // parse DER signature
     const { Err: E, _int: int, _tlv: tlv } = _DER;
     if (maxScalarBytes !== undefined) {
-      asafenumber(maxScalarBytes, 'maxScalarBytes');
+      anumber(maxScalarBytes, 'maxScalarBytes');
       if (maxScalarBytes < 1) throw new E('invalid signature: maxScalarBytes must be positive');
     }
     const data = abytes(bytes, undefined, 'signature');
