@@ -232,14 +232,7 @@ describe('secp256k1 static vectors', () => {
         const m = h(test.msg);
         const sig = test.sig;
         if (test.result === 'valid' || test.result === 'acceptable') {
-          let _sig;
-          try {
-            _sig = sigFromDER(sig);
-          } catch (e) {
-            // These old Wycheproof vectors which allows invalid behaviour of DER parser
-            if (e.message === 'Invalid signature integer: negative') continue;
-            throw e;
-          }
+          const _sig = sigFromDER(sig);
           const verified = secp.verify(_sig.toBytes(), m, pubKey, {
             prehash: false,
           });
