@@ -34,14 +34,7 @@ import {
 import { Field, FpInvertBatch, mod, pow2, type IField } from './abstract/modular.ts';
 import { montgomery, type MontgomeryECDH } from './abstract/montgomery.ts';
 import { createOPRF, type OPRF } from './abstract/oprf.ts';
-import {
-  abytes,
-  asciiToBytes,
-  bytesToNumberLE,
-  equalBytes,
-  type TArg,
-  type TRet,
-} from './utils.ts';
+import { abytes, asciiToBytes, bytesToNumberLE, equalBytes } from './utils.ts';
 
 // edwards448 curve
 // a = 1n
@@ -121,14 +114,14 @@ function ed448_pow_Pminus3div4(x: bigint): bigint {
 
 // Mutates and returns the provided buffer in place. The final `bytes[56] = 0`
 // write is the Ed448 path; for 56-byte X448 inputs it is an out-of-bounds no-op.
-function adjustScalarBytes(bytes: TArg<Uint8Array>): TRet<Uint8Array> {
+function adjustScalarBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   // Section 5: Likewise, for X448, set the two least significant bits of the first byte to 0,
   bytes[0] &= 252; // 0b11111100
   // and the most significant bit of the last byte to 1.
   bytes[55] |= 128; // 0b10000000
   // NOTE: is NOOP for 56 bytes scalars (X25519/X448)
   bytes[56] = 0; // Byte outside of group (456 buts vs 448 bits)
-  return bytes as TRet<Uint8Array>;
+  return bytes as Uint8Array<ArrayBuffer>;
 }
 
 // Constant-time Ed448 decode helper for RFC 8032 §5.2.3 steps 2-3. Unlike
@@ -170,29 +163,26 @@ const Fp448 = /* @__PURE__ */ (() => Field(ed448_CURVE_p, { BITS: 448, isLE: tru
 // Strict 56-byte scalar parser matching RFC 9496's recommended canonical form.
 const Fn448 = /* @__PURE__ */ (() => Field(ed448_CURVE.n, { BITS: 448, isLE: true }))();
 
-function toMontgomery(point: EdwardsPoint): TRet<Uint8Array> {
+function toMontgomery(point: EdwardsPoint): Uint8Array<ArrayBuffer> {
   // RFC 7748 section 4.2 maps Ed448-Goldilocks to Curve448 via a 4-isogeny.
   // The u-coordinate map is:
   //   u = y^2 / x^2
   // In projective coordinates this is:
   //   u = Y^2 / X^2
   const u = Fp.div(Fp.mul(point.Y, point.Y), Fp.mul(point.X, point.X));
-  return Fp448.toBytes(u) as TRet<Uint8Array>;
+  return Fp448.toBytes(u);
 }
 
-function toMontgomerySecret(secretKey: TArg<Uint8Array>): TRet<Uint8Array> {
+function toMontgomerySecret(secretKey: Uint8Array): Uint8Array<ArrayBuffer> {
   const size = ed448_Point.Fp.BYTES;
   abytes(secretKey, size);
-  return adjustScalarBytes(shake256_114(secretKey.subarray(0, size))).subarray(
-    0,
-    56
-  ) as TRet<Uint8Array>;
+  return adjustScalarBytes(shake256_114(secretKey.subarray(0, size))).subarray(0, 56);
 }
 
 // SHAKE256(dom4(phflag,context)||x, 114)
 // RFC 8032 `dom4` prefix. Empty contexts are valid; the accepted length range
 // is 0..255 octets inclusive.
-function dom4(data: TArg<Uint8Array>, ctx: TArg<Uint8Array>, phflag: boolean): TRet<Uint8Array> {
+function dom4(data: Uint8Array, ctx: Uint8Array, phflag: boolean): Uint8Array<ArrayBuffer> {
   if (ctx.length > 255)
     throw new RangeError('context must be smaller than 255, got: ' + ctx.length);
   return concatBytes(
@@ -200,13 +190,13 @@ function dom4(data: TArg<Uint8Array>, ctx: TArg<Uint8Array>, phflag: boolean): T
     new Uint8Array([phflag ? 1 : 0, ctx.length]),
     ctx,
     data
-  ) as TRet<Uint8Array>;
+  );
 }
 const ed448_Point = /* @__PURE__ */ edwards(ed448_CURVE, { Fp, Fn, uvRatio });
 
 // Shared internal factory for both `ed448` and `ed448ph`; callers are only
 // expected to override narrow family options such as prehashing.
-function ed4(opts: TArg<EdDSAOpts>) {
+function ed4(opts: EdDSAOpts) {
   return eddsa(
     ed448_Point,
     shake256_114,
@@ -284,7 +274,7 @@ export const E448: EdwardsPointCons = /* @__PURE__ */ edwards(E448_CURVE, { Fp, 
  * const shared = x448.getSharedSecret(alice.secretKey, bob.publicKey);
  * ```
  */
-export const x448: TRet<MontgomeryECDH> = /* @__PURE__ */ (() => {
+export const x448: MontgomeryECDH = /* @__PURE__ */ (() => {
   const P = ed448_CURVE_p;
   const powPminus2 = (x: bigint): bigint => {
     const Pminus3div4 = ed448_pow_Pminus3div4(x);
@@ -430,7 +420,7 @@ export const ed448_hasher: H2CHasher<EdwardsPointCons> = /* @__PURE__ */ (() =>
  * const deal = ed448_FROST.trustedDealer({ min: 2, max: 3 }, [alice, bob, carol]);
  * ```
  */
-export const ed448_FROST: TRet<FROST> = /* @__PURE__ */ (() =>
+export const ed448_FROST: FROST = /* @__PURE__ */ (() =>
   createFROST({
     name: 'FROST-ED448-SHAKE256-v1',
     Point: ed448_Point,
@@ -569,7 +559,7 @@ class _DecafPoint extends PrimeEdwardsPoint<_DecafPoint> {
     return new _DecafPoint(ep);
   }
 
-  static fromBytes(bytes: TArg<Uint8Array>): _DecafPoint {
+  static fromBytes(bytes: Uint8Array): _DecafPoint {
     abytes(bytes, 56);
     const { d } = ed448_CURVE;
     const s = Fp448.fromBytes(bytes);
@@ -610,7 +600,7 @@ class _DecafPoint extends PrimeEdwardsPoint<_DecafPoint> {
    * Encodes decaf point to Uint8Array.
    * Described in [RFC9496](https://www.rfc-editor.org/rfc/rfc9496#name-encode-2).
    */
-  toBytes(): TRet<Uint8Array> {
+  toBytes(): Uint8Array<ArrayBuffer> {
     const { X, Z, T } = this.ep;
     const u1 = Fp448.mul(Fp448.add(X, T), Fp448.sub(X, T)); // 1
     const x2 = Fp448.sqr(X);
@@ -620,7 +610,7 @@ class _DecafPoint extends PrimeEdwardsPoint<_DecafPoint> {
     const u2 = Fp448.sub(Fp448.mulN(Fp448.mulN(INVSQRT_MINUS_D, ratio), Z), T); // 4
     let s = Fp448.mul(Fp448.mulN(Fp448.mulN(ONE_MINUS_D, invsqrt), X), u2); // 5
     if (Fp448.isOdd!(s)) s = Fp448.neg(s);
-    return Fp448.toBytes(s) as TRet<Uint8Array>;
+    return Fp448.toBytes(s);
   }
 
   /**
@@ -664,7 +654,7 @@ export const decaf448: {
  */
 export const decaf448_hasher: H2CHasherBase<typeof _DecafPoint> = /* @__PURE__ */ Object.freeze({
   Point: _DecafPoint,
-  hashToCurve(msg: TArg<Uint8Array>, options?: TArg<H2CDSTOpts>): _DecafPoint {
+  hashToCurve(msg: Uint8Array, options?: H2CDSTOpts): _DecafPoint {
     // Preserve explicit empty/invalid DST overrides so expand_message_xof() can reject them.
     const DST = _getDST('decaf448_XOF:SHAKE256_D448MAP_RO_', options);
     return decaf448_hasher.deriveToCurve!(
@@ -676,7 +666,7 @@ export const decaf448_hasher: H2CHasherBase<typeof _DecafPoint> = /* @__PURE__ *
    * RFC is invalid. RFC says "use 64-byte xof", while for 2^-112 bias
    * it must use 84-byte xof (56+56/2), not 64.
    */
-  hashToScalar(msg: TArg<Uint8Array>, options?: TArg<H2CDSTOpts>): bigint {
+  hashToScalar(msg: Uint8Array, options?: H2CDSTOpts): bigint {
     const DST = _getDST(_DST_scalar, options);
     // Can't use `Fn448.fromBytes()`. 64-byte input => 56-byte field element
     const xof = expand_message_xof(msg, DST, 64, 224, shake256, _getAllowEmptyDST(options));
@@ -691,7 +681,7 @@ export const decaf448_hasher: H2CHasherBase<typeof _DecafPoint> = /* @__PURE__ *
    * It was later reused as a component in the newer
    * `hash_to_decaf448` function defined in RFC 9380.
    */
-  deriveToCurve(bytes: TArg<Uint8Array>): _DecafPoint {
+  deriveToCurve(bytes: Uint8Array): _DecafPoint {
     abytes(bytes, 112);
     const skipValidation = true;
     // Note: Similar to the field element decoding described in
@@ -718,11 +708,11 @@ export const decaf448_hasher: H2CHasherBase<typeof _DecafPoint> = /* @__PURE__ *
  * const output = decaf448_oprf.oprf.finalize(input, blind.blind, evaluated);
  * ```
  */
-export const decaf448_oprf: TRet<OPRF> = /* @__PURE__ */ (() =>
+export const decaf448_oprf: OPRF = /* @__PURE__ */ (() =>
   createOPRF({
     name: 'decaf448-SHAKE256',
     Point: _DecafPoint,
-    hash: (msg: TArg<Uint8Array>) => shake256(msg, { dkLen: 64 }),
+    hash: (msg: Uint8Array) => shake256(msg, { dkLen: 64 }),
     hashToGroup: decaf448_hasher.hashToCurve,
     hashToScalar: decaf448_hasher.hashToScalar,
   }))();

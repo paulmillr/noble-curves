@@ -22,8 +22,6 @@ import {
   randomBytes,
   _getOwnOption,
   validateObject,
-  type TArg,
-  type TRet,
 } from '../utils.ts';
 import { mulAddUnsafe, validatePointCons, type CurvePoint, type CurvePointCons } from './curve.ts';
 import { poly, type RootsOfUnity } from './fft.ts';
@@ -31,7 +29,7 @@ import { type H2CDSTOpts } from './hash-to-curve.ts';
 import { getMinHashLength, mapHashToField, type IField } from './modular.ts';
 
 /** Cryptographically secure random byte generator. */
-export type RNG = typeof randomBytes;
+export type RNG = (bytesLength?: number) => Uint8Array;
 /** Serialized participant identifier. Identifiers are hex to make comparison easier. */
 export type Identifier = string;
 /** Serialized point commitment. */
@@ -51,23 +49,22 @@ export type Signers = {
 export type SecretKey = Uint8Array;
 /** Byte array alias used by FROST public packages. */
 export type Bytes = Uint8Array;
-type Point = Uint8Array;
 
 /** Public DKG round-1 broadcast plus proof of knowledge. */
 export type DKG_Round1 = {
   /** Claimed sender identifier. The application authenticates the sender. */
   identifier: Identifier;
   /** VSS commitment points. */
-  commitment: TRet<Commitment[]>;
+  commitment: Uint8Array<ArrayBuffer>[];
   /** Signature proving knowledge of the sender's secret coefficient. */
-  proofOfKnowledge: TRet<Signature>;
+  proofOfKnowledge: Uint8Array<ArrayBuffer>;
 };
 /** Private DKG round-2 recipient share package. */
 export type DKG_Round2 = {
   /** Sender identifier. */
   identifier: Identifier;
   /** Signing share for one receiver. */
-  signingShare: TRet<Bytes>;
+  signingShare: Uint8Array<ArrayBuffer>;
 };
 // This is internal, so we can use bigints
 /** Internal mutable DKG state package. */
@@ -77,7 +74,7 @@ export type DKG_Secret = {
   /** Local secret polynomial coefficients while DKG is in progress. */
   coefficients?: bigint[];
   /** Local VSS commitment points. */
-  commitment: TRet<Point[]>;
+  commitment: Uint8Array<ArrayBuffer>[];
   /** Threshold participant counts. */
   signers: Signers;
   // Keep the local polynomial until round3 succeeds so late DKG failures can be retried.
@@ -94,16 +91,16 @@ export type FrostPublic = {
   /** Threshold participant counts. */
   signers: Signers;
   /** Serialized commitment points; `commitments[0]` is the group public key. */
-  commitments: TRet<Bytes[]>;
+  commitments: Uint8Array<ArrayBuffer>[];
   /** Map from participant identifier to serialized verifying-share point. */
-  verifyingShares: TRet<Record<Identifier, Bytes>>;
+  verifyingShares: Record<Identifier, Uint8Array<ArrayBuffer>>;
 };
 /** Secret FROST share for one participant. */
 export type FrostSecret = {
   /** Participant identifier. */
   identifier: Identifier;
   /** Serialized scalar signing share. */
-  signingShare: TRet<Bytes>;
+  signingShare: Uint8Array<ArrayBuffer>;
 };
 /** Combined public and secret FROST packages for one participant. */
 export type Key = {
@@ -123,18 +120,18 @@ export type DealerShares = {
 /** Private nonce scalars used once during signing. */
 export type Nonces = {
   /** Serialized hiding nonce scalar. */
-  hiding: TRet<Bytes>;
+  hiding: Uint8Array<ArrayBuffer>;
   /** Serialized binding nonce scalar. */
-  binding: TRet<Bytes>;
+  binding: Uint8Array<ArrayBuffer>;
 };
 /** Public nonce commitments broadcast for one signing attempt. */
 export type NonceCommitments = {
   /** Participant identifier. */
   identifier: Identifier;
   /** Serialized hiding nonce point. */
-  hiding: TRet<Bytes>;
+  hiding: Uint8Array<ArrayBuffer>;
   /** Serialized binding nonce point. */
-  binding: TRet<Bytes>;
+  binding: Uint8Array<ArrayBuffer>;
 };
 /** Generated nonce package containing private nonces and public commitments. */
 export type GenNonce = {
@@ -208,20 +205,20 @@ export type FrostOpts<P extends FROSTPoint<P>> = {
    * @param bytes - Encoded public key.
    * @returns Parsed public point.
    */
-  readonly parsePublicKey?: (bytes: TArg<Uint8Array>) => P;
+  readonly parsePublicKey?: (bytes: Uint8Array) => P;
   /**
    * Hash function used by the suite.
    * @param msg - Message bytes to hash.
    * @returns Hash output bytes.
    */
-  readonly hash: (msg: TArg<Uint8Array>) => TRet<Uint8Array>;
+  readonly hash: (msg: Uint8Array) => Uint8Array<ArrayBuffer>;
   /**
    * Custom scalar hash hook. Implementations MUST treat `msg` and `options` as read-only.
    * @param msg - Message bytes to hash.
    * @param options - Hash-to-curve options. See {@link H2CDSTOpts}.
    * @returns Scalar field element.
    */
-  readonly hashToScalar?: (msg: TArg<Uint8Array>, options?: TArg<H2CDSTOpts>) => bigint;
+  readonly hashToScalar?: (msg: Uint8Array, options?: H2CDSTOpts) => bigint;
   // Hacks for taproot support
   /**
    * Optional scalar adjustment hook.
@@ -242,27 +239,27 @@ export type FrostOpts<P extends FROSTPoint<P>> = {
    * @param msg - Message bytes.
    * @returns Challenge scalar.
    */
-  readonly challenge?: (R: P, PK: P, msg: TArg<Uint8Array>) => bigint;
+  readonly challenge?: (R: P, PK: P, msg: Uint8Array) => bigint;
   /**
    * Optional nonce-package adjustment hook.
    * @param R - Group commitment point for the current signing session.
    * @param nonces - Nonce package.
    * @returns Adjusted nonce package.
    */
-  readonly adjustNonces?: (R: P, nonces: TArg<Nonces>) => TRet<Nonces>;
+  readonly adjustNonces?: (R: P, nonces: Nonces) => Nonces;
   /**
    * Optional secret-package adjustment hook.
    * @param secret - Secret package.
    * @param pub - Public package.
    * @returns Adjusted secret package.
    */
-  readonly adjustSecret?: (secret: TArg<FrostSecret>, pub: TArg<FrostPublic>) => TRet<FrostSecret>;
+  readonly adjustSecret?: (secret: FrostSecret, pub: FrostPublic) => FrostSecret;
   /**
    * Optional public-package adjustment hook.
    * @param pub - Public package.
    * @returns Adjusted public package.
    */
-  readonly adjustPublic?: (pub: TArg<FrostPublic>) => TRet<FrostPublic>;
+  readonly adjustPublic?: (pub: FrostPublic) => FrostPublic;
   /**
    * Optional group commitment-share adjustment hook.
    * @param GC - Group commitment.
@@ -277,20 +274,20 @@ export type FrostOpts<P extends FROSTPoint<P>> = {
      * @param tx - Transaction bytes.
      * @returns Encoded transaction bytes.
      */
-    readonly encode: (tx: TArg<Uint8Array>) => TRet<Uint8Array>;
+    readonly encode: (tx: Uint8Array) => Uint8Array<ArrayBuffer>;
     /**
      * Decode transaction bytes after verification.
      * @param tx - Encoded transaction bytes.
      * @returns Decoded transaction bytes.
      */
-    readonly decode: (tx: TArg<Uint8Array>) => TRet<Uint8Array>;
+    readonly decode: (tx: Uint8Array) => Uint8Array<ArrayBuffer>;
   };
   /**
    * Optional DKG output adjustment hook.
    * @param k - DKG key package.
    * @returns Adjusted DKG key package.
    */
-  readonly adjustDKG?: (k: TArg<Key>) => TRet<Key>;
+  readonly adjustDKG?: (k: Key) => Key;
   // Hash function prefixes
   /** Prefix for RFC 9591 H1. */
   readonly H1?: string;
@@ -349,7 +346,7 @@ export type FROST = {
     round1: (
       id: Identifier,
       signers: Signers,
-      secret?: TArg<SecretKey>,
+      secret?: SecretKey,
       rng?: RNG
     ) => {
       public: DKG_Round1;
@@ -364,10 +361,10 @@ export type FROST = {
      * @returns A map of private round2 shares keyed by recipient identifier.
      */
     round2: (
-      secret: TArg<DKG_Secret>,
-      others: TArg<DKG_Round1[]>,
+      secret: DKG_Secret,
+      others: DKG_Round1[],
       identifiers?: readonly Identifier[]
-    ) => TRet<Record<string, DKG_Round2>>;
+    ) => Record<string, DKG_Round2>;
     /**
      * Finalizes key generation in round3 using received round1 + round2 messages.
      * @param secret - Private DKG state. This consumes the remaining local polynomial coefficients
@@ -378,17 +375,13 @@ export type FROST = {
      * `round1` must byte-compare equal to the remote packages accepted in `round2()`.
      * Finalization uses the stored transcript.
      */
-    round3: (
-      secret: TArg<DKG_Secret>,
-      round1: TArg<DKG_Round1[]>,
-      round2: TArg<DKG_Round2[]>
-    ) => TRet<Key>;
+    round3: (secret: DKG_Secret, round1: DKG_Round1[], round2: DKG_Round2[]) => Key;
     /**
      * Best-effort erasure of internal secret state. Bigint/JIT copies may still survive outside the
      * local object even after cleanup.
      * @param secret - Private DKG state from round1.
      */
-    clean(secret: TArg<DKG_Secret>): void;
+    clean(secret: DKG_Secret): void;
   };
   /**
    * Trusted dealer mode: generates key shares from a central trusted authority.
@@ -403,9 +396,9 @@ export type FROST = {
   trustedDealer(
     signers: Signers,
     identifiers?: Identifier[],
-    secret?: TArg<SecretKey>,
+    secret?: SecretKey,
     rng?: RNG
-  ): TRet<DealerShares>;
+  ): DealerShares;
   /**
    * Validates the consistency of a secret share against the shared public commitments.
    * This is the RFC 9591 Appendix C.2 `vss_verify` check against the shared dealer/DKG commitment.
@@ -415,7 +408,7 @@ export type FROST = {
    * @param secret - A FrostSecret containing identifier and signing share.
    * @param pub - Shared public package containing commitments.
    */
-  validateSecret(secret: TArg<FrostSecret>, pub: TArg<FrostPublic>): void;
+  validateSecret(secret: FrostSecret, pub: FrostPublic): void;
   /**
    * Produces nonces and public commitments used in signing.
    * RFC 9591 Section 5.1 `commit()`.
@@ -425,7 +418,7 @@ export type FROST = {
    * Returned nonces are one-time-use and MUST NOT be reused across signing sessions.
    * This API does not mutate or zeroize caller-owned nonce objects.
    */
-  commit(secret: TArg<FrostSecret>, rng?: RNG): TRet<GenNonce>;
+  commit(secret: FrostSecret, rng?: RNG): GenNonce;
   /**
    * Signs a message using the participant's secret and nonce.
    * @param secret - Participant's secret share.
@@ -442,12 +435,12 @@ export type FROST = {
    * accidentally generated zero nonce package is not silently used for signing.
    */
   signShare(
-    secret: TArg<FrostSecret>,
-    pub: TArg<FrostPublic>,
-    nonces: TArg<Nonces>,
-    commitmentList: TArg<NonceCommitments[]>,
-    msg: TArg<Uint8Array>
-  ): TRet<Uint8Array>;
+    secret: FrostSecret,
+    pub: FrostPublic,
+    nonces: Nonces,
+    commitmentList: NonceCommitments[],
+    msg: Uint8Array
+  ): Uint8Array<ArrayBuffer>;
   /**
    * Verifies a signature share against public commitments.
    * Matches the coordinator-side individual-share verification from RFC 9591 Section 5.4.
@@ -461,11 +454,11 @@ export type FROST = {
    * @throws On wrong argument types or lengths, or a missing identifier. {@link Error}
    */
   verifyShare(
-    pub: TArg<FrostPublic>,
-    commitmentList: TArg<NonceCommitments[]>,
-    msg: TArg<Uint8Array>,
+    pub: FrostPublic,
+    commitmentList: NonceCommitments[],
+    msg: Uint8Array,
     identifier: Identifier,
-    sigShare: TArg<Uint8Array>
+    sigShare: Uint8Array
   ): boolean;
   /**
    * Aggregates signature shares into a full signature.
@@ -477,18 +470,18 @@ export type FROST = {
    * @returns Final aggregated signature.
    */
   aggregate(
-    pub: TArg<FrostPublic>,
-    commitmentList: TArg<NonceCommitments[]>,
-    msg: TArg<Uint8Array>,
-    sigShares: TArg<Record<Identifier, Uint8Array>>
-  ): TRet<Uint8Array>;
+    pub: FrostPublic,
+    commitmentList: NonceCommitments[],
+    msg: Uint8Array,
+    sigShares: Record<Identifier, Uint8Array>
+  ): Uint8Array<ArrayBuffer>;
   /**
    * Signs a message using a raw secret key (e.g. from combineSecret).
    * @param msg - Message to sign.
    * @param secretKey - Group secret key as bytes.
    * @returns Signature bytes.
    */
-  sign(msg: TArg<Uint8Array>, secretKey: TArg<Uint8Array>): TRet<Uint8Array>;
+  sign(msg: Uint8Array, secretKey: Uint8Array): Uint8Array<ArrayBuffer>;
   /**
    * Verifies a full signature against the group public key.
    * @param sig - Signature bytes.
@@ -499,14 +492,14 @@ export type FROST = {
    * @throws On wrong argument types. {@link TypeError}
    * @throws On wrong signature or public-key length. {@link RangeError}
    */
-  verify(sig: TArg<Signature>, msg: TArg<Uint8Array>, publicKey: TArg<Uint8Array>): boolean;
+  verify(sig: Signature, msg: Uint8Array, publicKey: Uint8Array): boolean;
   /**
    * Combines multiple secret shares into a single secret key (e.g. for recovery).
    * @param shares - Set of FrostSecret shares.
    * @param signers - Threshold parameters.
    * @returns Group secret key as bytes.
    */
-  combineSecret(shares: TArg<FrostSecret[]>, signers: Signers): TRet<Uint8Array>;
+  combineSecret(shares: FrostSecret[], signers: Signers): Uint8Array<ArrayBuffer>;
   /** Low-level helper utilities (field arithmetic and polynomial tools). */
   utils: {
     /**
@@ -518,7 +511,7 @@ export type FROST = {
      * @param rng - Optional RNG source.
      * @returns Scalar as 32-byte Uint8Array.
      */
-    randomScalar: (rng?: RNG) => TRet<Uint8Array>;
+    randomScalar: (rng?: RNG) => Uint8Array<ArrayBuffer>;
     /**
      * Generates a secret-sharing polynomial and its public commitments.
      * @param signers - Threshold parameters.
@@ -529,12 +522,12 @@ export type FROST = {
      */
     generateSecretPolynomial: (
       signers: Signers,
-      secret?: TArg<Uint8Array>,
+      secret?: Uint8Array,
       coeffs?: bigint[],
       rng?: RNG
     ) => {
       coefficients: bigint[];
-      commitment: TRet<Point[]>;
+      commitment: Uint8Array<ArrayBuffer>[];
       secret: bigint;
     };
   };
@@ -586,7 +579,7 @@ class AggErr extends Error {
  * });
  * ```
  */
-export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<FROST> {
+export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): FROST {
   validateObject(
     opts,
     {
@@ -640,7 +633,7 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
   const hashToScalarOpt = own('hashToScalar');
   const hashToScalar =
     hashToScalarOpt === undefined
-      ? (msg: TArg<Uint8Array>, opts: TArg<H2CDSTOpts> = { DST: new Uint8Array() }) => {
+      ? (msg: Uint8Array, opts: H2CDSTOpts = { DST: new Uint8Array() }) => {
           const t = hashBytes(concatBytes(opts.DST as Uint8Array, msg));
           return Fn.create(Fn.isLE ? bytesToNumberLE(t) : bytesToNumberBE(t));
         }
@@ -656,16 +649,16 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
   const H5Prefix = prefix('H5', 'com');
   const HDKGPrefix = prefix('HDKG', 'dkg');
   const HIDPrefix = prefix('HID', 'id');
-  const H1 = (msg: TArg<Uint8Array>) => hashToScalar(msg, { DST: H1Prefix });
+  const H1 = (msg: Uint8Array) => hashToScalar(msg, { DST: H1Prefix });
   // Empty H2 still passes `{ DST: new Uint8Array() }` into custom hashToScalar hooks.
   // The built-in fallback hashes that identically to omitted DST, which is how
   // the Ed25519 suite models RFC 9591's undecorated H2 challenge hash.
-  const H2 = (msg: TArg<Uint8Array>) => hashToScalar(msg, { DST: H2Prefix });
-  const H3 = (msg: TArg<Uint8Array>) => hashToScalar(msg, { DST: H3Prefix });
-  const H4 = (msg: TArg<Uint8Array>) => hashBytes(concatBytes(H4Prefix, msg));
-  const H5 = (msg: TArg<Uint8Array>) => hashBytes(concatBytes(H5Prefix, msg));
-  const HDKG = (msg: TArg<Uint8Array>) => hashToScalar(msg, { DST: HDKGPrefix });
-  const HID = (msg: TArg<Uint8Array>) => hashToScalar(msg, { DST: HIDPrefix });
+  const H2 = (msg: Uint8Array) => hashToScalar(msg, { DST: H2Prefix });
+  const H3 = (msg: Uint8Array) => hashToScalar(msg, { DST: H3Prefix });
+  const H4 = (msg: Uint8Array) => hashBytes(concatBytes(H4Prefix, msg));
+  const H5 = (msg: Uint8Array) => hashBytes(concatBytes(H5Prefix, msg));
+  const HDKG = (msg: Uint8Array) => hashToScalar(msg, { DST: HDKGPrefix });
+  const HID = (msg: Uint8Array) => hashToScalar(msg, { DST: HIDPrefix });
   // /Hashes
   const randomScalar = (rng: RNG = randomBytes) => {
     if (typeof rng !== 'function')
@@ -690,15 +683,15 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
     if (validatePoint) validatePoint(p);
     return p;
   };
-  const parsePoint = (bytes: TArg<Uint8Array>) =>
+  const parsePoint = (bytes: Uint8Array) =>
     validatePublicPoint(Point.fromBytes(abytes(bytes, pointLength, 'point')));
-  const parseScalar = (bytes: TArg<Uint8Array>) => {
+  const parseScalar = (bytes: Uint8Array) => {
     const n = Fn.fromBytes(abytes(bytes, Fn.BYTES, 'scalar'));
     // Some fields reduce on decode. RFC 9591 accepts only the canonical scalar bytes.
     if (!equalBytes(Fn.toBytes(n), bytes)) throw new RangeError('invalid scalar encoding');
     return n;
   };
-  const parseShare = (bytes: TArg<Uint8Array>): bigint | undefined => {
+  const parseShare = (bytes: Uint8Array): bigint | undefined => {
     try {
       return parseScalar(bytes);
     } catch {
@@ -706,19 +699,19 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
     }
   };
   // Binding factors, commitment checks and share attribution use the same local transcript.
-  const copyCommitmentList = (list: TArg<NonceCommitments[]>): TRet<NonceCommitments[]> =>
+  const copyCommitmentList = (list: NonceCommitments[]): NonceCommitments[] =>
     list.map(({ identifier, hiding, binding }) => ({
       identifier,
       hiding: copyBytes(hiding),
       binding: copyBytes(binding),
-    })) as TRet<NonceCommitments[]>;
+    }));
   // RFC 9591 Sections 4.1/5.1 model each participant's round-one output as two public commitments.
-  const nonceCommitments = (identifier: Identifier, nonces: TArg<Nonces>): TRet<NonceCommitments> =>
+  const nonceCommitments = (identifier: Identifier, nonces: Nonces): NonceCommitments =>
     ({
       identifier,
       hiding: serializePoint(Point.BASE.multiply(Fn.fromBytes(nonces.hiding))),
       binding: serializePoint(Point.BASE.multiply(Fn.fromBytes(nonces.binding))),
-    }) as TRet<NonceCommitments>;
+    }) as NonceCommitments;
   const adjustPoint = adjustPointHook === undefined ? (n: P) => n : adjustPointHook;
   // We use hex to make it easier to use inside objects
   const validateIdentifier = (n: bigint) => {
@@ -735,22 +728,21 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
     if (serializeIdentifier(n) !== id) throw new Error('expected canonical identifier hex');
     return n;
   };
-  const copyRound1Package = (p: TArg<DKG_Round1>): TRet<DKG_Round1> =>
-    ({
-      identifier: serializeIdentifier(parseIdentifier(p.identifier)),
-      commitment: p.commitment.map((c) => copyBytes(c)),
-      proofOfKnowledge: copyBytes(p.proofOfKnowledge),
-    }) as TRet<DKG_Round1>;
-  const canonicalRound1Packages = (packages: TArg<DKG_Round1[]>): TRet<DKG_Round1[]> => {
+  const copyRound1Package = (p: DKG_Round1): DKG_Round1 => ({
+    identifier: serializeIdentifier(parseIdentifier(p.identifier)),
+    commitment: p.commitment.map((c) => copyBytes(c)),
+    proofOfKnowledge: copyBytes(p.proofOfKnowledge),
+  });
+  const canonicalRound1Packages = (packages: DKG_Round1[]): DKG_Round1[] => {
     const snapshot = packages.map(copyRound1Package);
     snapshot.sort((a, b) => {
       const ai = parseIdentifier(a.identifier);
       const bi = parseIdentifier(b.identifier);
       return ai < bi ? -1 : ai > bi ? 1 : 0;
     });
-    return snapshot as TRet<DKG_Round1[]>;
+    return snapshot;
   };
-  const equalRound1Transcripts = (a: TArg<DKG_Round1[]>, b: TArg<DKG_Round1[]>): boolean => {
+  const equalRound1Transcripts = (a: DKG_Round1[], b: DKG_Round1[]): boolean => {
     if (a.length !== b.length) return false;
     for (let i = 0; i < a.length; i++) {
       const p = a[i];
@@ -768,12 +760,12 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
   const Signature = {
     // RFC 9591 Appendix A encodes signatures canonically as
     // SerializeElement(R) || SerializeScalar(z).
-    encode: (R: P, z: bigint): TRet<Signature> => {
+    encode: (R: P, z: bigint): Uint8Array<ArrayBuffer> => {
       let res: Uint8Array = concatBytes(serializePoint(R), Fn.toBytes(z));
       if (adjustTx) res = adjustTx.encode(res);
-      return res as TRet<Signature>;
+      return res as Uint8Array<ArrayBuffer>;
     },
-    decode: (sig: TArg<Uint8Array>) => {
+    decode: (sig: Uint8Array) => {
       if (adjustTx) sig = adjustTx.decode(sig);
       const R = parsePoint(sig.subarray(0, -Fn.BYTES));
       const z = parseScalar(sig.subarray(-Fn.BYTES));
@@ -843,7 +835,7 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
   // High-level internal stuff
   const generateSecretPolynomial = (
     signers: Signers,
-    secret?: TArg<Uint8Array>,
+    secret?: Uint8Array,
     coeffs?: bigint[],
     rng: RNG = randomBytes
   ) => {
@@ -877,7 +869,7 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
       const mu = Fn.add(k, Fn.mul(coefficents[0], c)); // mu = k + coeff[0] * c
       return Signature.encode(R, mu);
     },
-    validate(id: bigint, commitment: TArg<Commitment[]>, proof: TArg<Uint8Array>) {
+    validate(id: bigint, commitment: Commitment[], proof: Uint8Array) {
       if (commitment.length < 1) throw new Error('commitment should have at least one element');
       const { R, z } = Signature.decode(proof);
       const phi = parsePoint(commitment[0]);
@@ -888,18 +880,18 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
     },
   };
   const Basic = {
-    challenge: (R: P, PK: P, msg: TArg<Uint8Array>) => {
+    challenge: (R: P, PK: P, msg: Uint8Array) => {
       if (challenge) return challenge(R, PK, msg);
       return H2(concatBytes(serializePoint(R), serializePoint(PK), msg));
     },
-    sign(msg: TArg<Uint8Array>, sk: bigint, rng: RNG = randomBytes): [P, bigint] {
+    sign(msg: Uint8Array, sk: bigint, rng: RNG = randomBytes): [P, bigint] {
       const { point: R, scalar: r } = genPointScalarPair(rng);
       const PK = Point.BASE.multiply(sk); // sk*G
       const c = this.challenge(R, PK, msg);
       const z = Fn.add(r, Fn.mul(c, sk)); // r + c * sk
       return [R, z];
     },
-    verify(msg: TArg<Uint8Array>, R: P, z: bigint, PK: P): boolean {
+    verify(msg: Uint8Array, R: P, z: bigint, PK: P): boolean {
       if (adjustPointHook) PK = adjustPointHook(PK);
       if (adjustPointHook) R = adjustPointHook(R);
       // Signature, message and public key are all public: variable-time is safe on this path.
@@ -939,11 +931,7 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
   const generateNonce = (secret: bigint, rng: RNG = randomBytes) =>
     H3(concatBytes(rng(32), Fn.toBytes(secret)));
 
-  const getGroupCommitment = (
-    GPK: P,
-    commitmentList: TArg<NonceCommitments[]>,
-    msg: TArg<Uint8Array>
-  ) => {
+  const getGroupCommitment = (GPK: P, commitmentList: NonceCommitments[], msg: Uint8Array) => {
     const CL = commitmentList.map((i) => [
       i.identifier,
       parseIdentifier(i.identifier),
@@ -979,9 +967,9 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
     return { identifiers, groupCommitment, bindingFactors };
   };
   const prepareShare = (
-    PK: TArg<Uint8Array>,
-    commitmentList: TArg<NonceCommitments[]>,
-    msg: TArg<Uint8Array>,
+    PK: Uint8Array,
+    commitmentList: NonceCommitments[],
+    msg: Uint8Array,
     identifier: Identifier
   ) => {
     // RFC 9591 Sections 4.4/4.5/4.6 feed directly into the Section 5.2 signer computation.
@@ -1004,12 +992,7 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
     DKG: Object.freeze({
       // NOTE: we allow to pass secret scalar from user side,
       // this way it can be derived, instead of random generation
-      round1: (
-        id: Identifier,
-        signers: Signers,
-        secret?: TArg<SecretKey>,
-        rng: RNG = randomBytes
-      ) => {
+      round1: (id: Identifier, signers: Signers, secret?: SecretKey, rng: RNG = randomBytes) => {
         const idNum = parseIdentifier(id, 'id');
         validateSigners(signers);
         const { coefficients, commitment } = generateSecretPolynomial(
@@ -1019,7 +1002,7 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
           rng
         );
         const proofOfKnowledge = ProofOfKnowledge.compute(idNum, coefficients, commitment, rng);
-        const commitmentBytes = commitment.map(serializePoint) as TRet<Commitment[]>;
+        const commitmentBytes = commitment.map(serializePoint) as Uint8Array<ArrayBuffer>[];
         const round1Public: DKG_Round1 = {
           identifier: serializeIdentifier(idNum),
           commitment: commitmentBytes,
@@ -1029,7 +1012,7 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
         const round1Secret: DKG_Secret = {
           identifier: idNum,
           coefficients,
-          commitment: commitment.map(serializePoint) as TRet<Point[]>,
+          commitment: commitment.map(serializePoint) as Uint8Array<ArrayBuffer>[],
           // Copy threshold metadata instead of retaining the caller-owned object by reference.
           signers: { min: signers.min, max: signers.max },
           step: 1,
@@ -1037,10 +1020,10 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
         return { public: round1Public, secret: round1Secret };
       },
       round2: (
-        secret: TArg<DKG_Secret>,
-        others: TArg<DKG_Round1[]>,
+        secret: DKG_Secret,
+        others: DKG_Round1[],
         identifiers: readonly Identifier[] | undefined = undefined
-      ): TRet<Record<string, DKG_Round2>> => {
+      ): Record<string, DKG_Round2> => {
         validateObject(
           secret as any,
           { identifier: 'bigint', commitment: 'object', signers: 'object' },
@@ -1080,7 +1063,7 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
         if (round2Cache !== undefined) {
           if (round1Cache === undefined || !equalRound1Transcripts(round1Cache, round1Transcript))
             throw new Error('round1 packages do not match authenticated transcript');
-          return round2Cache as TRet<Record<string, DKG_Round2>>;
+          return round2Cache;
         }
         const res: Record<Identifier, DKG_Round2> = {};
         for (const p of round1Transcript) {
@@ -1096,19 +1079,15 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
           const signingShare = Fn.toBytes(polynomialEvaluate(id, coefficients));
           res[p.identifier] = {
             identifier: serializeIdentifier(secret.identifier),
-            signingShare: signingShare as TRet<Bytes>,
+            signingShare: signingShare,
           };
         }
         secret.round1Cache = round1Transcript;
         secret.round2Cache = res;
         secret.step = 2;
-        return res as TRet<Record<string, DKG_Round2>>;
+        return res;
       },
-      round3: (
-        secret: TArg<DKG_Secret>,
-        round1: TArg<DKG_Round1[]>,
-        round2: TArg<DKG_Round2[]>
-      ): TRet<Key> => {
+      round3: (secret: DKG_Secret, round1: DKG_Round1[], round2: DKG_Round2[]): Key => {
         validateObject(
           secret as any,
           { identifier: 'bigint', commitment: 'object', signers: 'object' },
@@ -1131,7 +1110,7 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
           throw new Error('round1 packages do not match authenticated transcript');
         if (round2.length !== round1Transcript.length)
           throw new Error('wrong length of round2 packages');
-        const merged = new Map<Identifier, TArg<DKG_Round1> & { signingShare?: TArg<Bytes> }>();
+        const merged = new Map<Identifier, DKG_Round1 & { signingShare?: Bytes }>();
         // Use the stored transcript after comparison.
         for (const r1 of round1Transcript) {
           if (!r1.identifier || !r1.commitment) throw new Error('wrong round1 share');
@@ -1155,7 +1134,7 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
         const localShare = polynomialEvaluate(secret.identifier, coefficients);
         validateSecretShare(secret.identifier, localCommitment, localShare);
         const localCommitmentBytes = localCommitment.map(serializePoint);
-        const commitments = new Map<Identifier, TArg<Commitment[]>>([
+        const commitments = new Map<Identifier, Commitment[]>([
           [serializeIdentifier(secret.identifier), localCommitmentBytes],
         ]);
         for (const [k, v] of merged) {
@@ -1176,7 +1155,9 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
           for (let i = 0; i < v.length; i++)
             mergedCommitment[i] = mergedCommitment[i].add(parsePoint(v[i]));
         }
-        const mergedCommitmentBytes = mergedCommitment.map(serializePoint) as TRet<Commitment[]>;
+        const mergedCommitmentBytes = mergedCommitment.map(
+          serializePoint
+        ) as Uint8Array<ArrayBuffer>[];
         const verifyingShares: Record<Identifier, Uint8Array> = Object.fromEntries(
           Array.from(commitments.keys(), (k) => [
             k,
@@ -1184,7 +1165,7 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
           ])
         );
         // This is enough to sign stuff
-        let res: TRet<Key> = {
+        let res: Key = {
           public: {
             signers: { min: secret.signers.min, max: secret.signers.max },
             commitments: mergedCommitmentBytes,
@@ -1194,7 +1175,7 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
           },
           secret: {
             identifier: serializeIdentifier(secret.identifier),
-            signingShare: Fn.toBytes(signingShare) as TRet<Bytes>,
+            signingShare: Fn.toBytes(signingShare),
           },
         };
         if (adjustDKG) res = adjustDKG(res);
@@ -1205,7 +1186,7 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
         secret.step = 3;
         return res;
       },
-      clean(secret: TArg<DKG_Secret>) {
+      clean(secret: DKG_Secret) {
         validateObject(
           secret as any,
           { identifier: 'bigint', commitment: 'object', signers: 'object' },
@@ -1231,9 +1212,9 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
     trustedDealer(
       signers: Signers,
       identifiers?: Identifier[],
-      secret?: TArg<SecretKey>,
+      secret?: SecretKey,
       rng: RNG = randomBytes
-    ): TRet<DealerShares> {
+    ): DealerShares {
       // if no identifiers provided, we generated default identifiers
       validateSigners(signers);
       if (identifiers === undefined) {
@@ -1259,7 +1240,7 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
         verifyingShares[id] = serializePoint(Point.BASE.multiply(signingShare));
         secretShares[id] = {
           identifier: id,
-          signingShare: Fn.toBytes(signingShare) as TRet<Bytes>,
+          signingShare: Fn.toBytes(signingShare),
         };
       }
       return {
@@ -1269,10 +1250,10 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
           verifyingShares,
         },
         secretShares,
-      } as TRet<DealerShares>;
+      } as DealerShares;
     },
     // Validate secret (from trusted dealer or DKG)
-    validateSecret(secret: TArg<FrostSecret>, pub: TArg<FrostPublic>) {
+    validateSecret(secret: FrostSecret, pub: FrostPublic) {
       validateObject(secret as any, { identifier: 'string', signingShare: 'object' }, {}, 'secret');
       abytes(secret.signingShare, Fn.BYTES, 'secret.signingShare');
       validateObject(
@@ -1299,7 +1280,7 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
     // keep multiple nonce commitments per participant in advance and skip
     // round1 for signing.
     // But then each participant needs to remember generated shares
-    commit(secret: TArg<FrostSecret>, rng: RNG = randomBytes): TRet<GenNonce> {
+    commit(secret: FrostSecret, rng: RNG = randomBytes): GenNonce {
       validateObject(secret as any, { identifier: 'string', signingShare: 'object' }, {}, 'secret');
       abytes(secret.signingShare, Fn.BYTES, 'secret.signingShare');
       if (typeof rng !== 'function')
@@ -1307,18 +1288,21 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
       const secretScalar = Fn.fromBytes(secret.signingShare);
       const hiding = generateNonce(secretScalar, rng);
       const binding = generateNonce(secretScalar, rng);
-      const nonces = { hiding: Fn.toBytes(hiding), binding: Fn.toBytes(binding) };
-      return { nonces, commitments: nonceCommitments(secret.identifier, nonces) } as TRet<GenNonce>;
+      const nonces = {
+        hiding: Fn.toBytes(hiding),
+        binding: Fn.toBytes(binding),
+      };
+      return { nonces, commitments: nonceCommitments(secret.identifier, nonces) };
     },
     // Round2: sign. Each participant creates a signature share from the secret
     // and the selected nonce commitments.
     signShare(
-      secret: TArg<FrostSecret>,
-      pub: TArg<FrostPublic>,
-      nonces: TArg<Nonces>,
-      commitmentList: TArg<NonceCommitments[]>,
-      msg: TArg<Uint8Array>
-    ): TRet<Uint8Array> {
+      secret: FrostSecret,
+      pub: FrostPublic,
+      nonces: Nonces,
+      commitmentList: NonceCommitments[],
+      msg: Uint8Array
+    ): Uint8Array<ArrayBuffer> {
       validateObject(secret as any, { identifier: 'string', signingShare: 'object' }, {}, 'secret');
       abytes(secret.signingShare, Fn.BYTES, 'secret.signingShare');
       validateObject(
@@ -1379,15 +1363,15 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
       // so consume them after a successful signShare() call: later all-zero reuse fails closed.
       nonces.hiding.fill(0);
       nonces.binding.fill(0);
-      return r as TRet<Uint8Array>;
+      return r;
     },
     // Each participant (or coordinator) can verify signatures from other participants
     verifyShare(
-      pub: TArg<FrostPublic>,
-      commitmentList: TArg<NonceCommitments[]>,
-      msg: TArg<Uint8Array>,
+      pub: FrostPublic,
+      commitmentList: NonceCommitments[],
+      msg: Uint8Array,
       identifier: Identifier,
-      sigShare: TArg<Uint8Array>
+      sigShare: Uint8Array
     ) {
       validateObject(
         pub as any,
@@ -1447,11 +1431,11 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
     },
     // Aggregate multiple signature shares into groupSignature
     aggregate(
-      pub: TArg<FrostPublic>,
-      commitmentList: TArg<NonceCommitments[]>,
-      msg: TArg<Uint8Array>,
-      sigShares: TArg<Record<Identifier, Uint8Array>>
-    ): TRet<Uint8Array> {
+      pub: FrostPublic,
+      commitmentList: NonceCommitments[],
+      msg: Uint8Array,
+      sigShares: Record<Identifier, Uint8Array>
+    ): Uint8Array<ArrayBuffer> {
       validateObject(
         pub as any,
         {
@@ -1512,14 +1496,14 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
       return Signature.encode(groupCommitment, z);
     },
     // Basic sign/verify using single key
-    sign(msg: TArg<Uint8Array>, secretKey: TArg<Uint8Array>): TRet<Uint8Array> {
+    sign(msg: Uint8Array, secretKey: Uint8Array): Uint8Array<ArrayBuffer> {
       let sk = Fn.fromBytes(secretKey);
       // Taproot single-key signing needs the same scalar normalization as threshold keys.
       if (adjustScalar) sk = adjustScalar(sk);
       const [R, z] = Basic.sign(msg, sk);
       return Signature.encode(R, z);
     },
-    verify(sig: TArg<Signature>, msg: TArg<Uint8Array>, publicKey: TArg<Uint8Array>) {
+    verify(sig: Signature, msg: Uint8Array, publicKey: Uint8Array) {
       // Wrong types and lengths throw. Correctly sized encodings that fail to decode are invalid.
       // A custom parsePublicKey hook rejects unsupported lengths itself and may return the
       // identity for an undecodable key, which validatePublicPoint() rejects.
@@ -1541,7 +1525,7 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
       return Basic.verify(msg, R, z, PK);
     },
     // Combine multiple secret shares to restore secret
-    combineSecret(shares: TArg<FrostSecret[]>, signers: Signers): TRet<Uint8Array> {
+    combineSecret(shares: FrostSecret[], signers: Signers): Uint8Array<ArrayBuffer> {
       aarray(shares, 'shares');
       validateSigners(signers);
       if (shares.length < signers.min || shares.length > signers.max)
@@ -1560,25 +1544,27 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): TRet<F
       let res = Fn.ZERO;
       for (const [x, y] of points)
         res = Fn.add(res, Fn.mul(y, deriveInterpolatingValue(xCoords, x)));
-      return Fn.toBytes(res) as TRet<Uint8Array>;
+      return Fn.toBytes(res);
     },
     // Utils
     utils: Object.freeze({
       Fn, // NOTE: we re-export it here because it may be different from Point.Fn (ed448 is fun!)
       // Test RNG overrides still go through noble's non-zero scalar derivation; this is not a raw
       // "bytes become scalar" escape hatch.
-      randomScalar: (rng: RNG = randomBytes) =>
-        Fn.toBytes(genPointScalarPair(rng).scalar) as TRet<Uint8Array>,
+      randomScalar: (rng: RNG = randomBytes) => Fn.toBytes(genPointScalarPair(rng).scalar),
       generateSecretPolynomial: (
         signers: Signers,
-        secret?: TArg<Uint8Array>,
+        secret?: Uint8Array,
         coeffs?: bigint[],
         rng?: RNG
       ) => {
         const res = generateSecretPolynomial(signers, secret, coeffs, rng);
-        return { ...res, commitment: res.commitment.map(serializePoint) as TRet<Point[]> };
+        return {
+          ...res,
+          commitment: res.commitment.map(serializePoint) as Uint8Array<ArrayBuffer>[],
+        };
       },
     }),
   };
-  return Object.freeze(frost) as TRet<FROST>;
+  return Object.freeze(frost);
 }

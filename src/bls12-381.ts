@@ -89,8 +89,6 @@ import {
   hexToBytes,
   numberToBytesBE,
   randomBytes,
-  type TArg,
-  type TRet,
 } from './utils.ts';
 // Types
 import { isogenyMap, mapToCurveSimpleSWU } from './abstract/hash-to-curve.ts';
@@ -153,9 +151,9 @@ const bls12_381_CURVE_G1: WeierstrassOpts<bigint> = {
  * bls12-381 Fr (Fn) field.
  * `fromBytes()` reduces modulo `q` instead of rejecting non-canonical encodings.
  */
-export const bls12_381_Fr: TRet<IField<bigint>> = Field(bls12_381_CURVE_G1.n, {
+export const bls12_381_Fr: IField<bigint> = Field(bls12_381_CURVE_G1.n, {
   modFromBytes: true,
-}) as TRet<IField<bigint>>;
+});
 
 type Fp12Compressed = { g2: Fp2; g3: Fp2; g4: Fp2; g5: Fp2 };
 
@@ -354,11 +352,11 @@ const sortBit = (parts: bigint[], p: bigint) => {
 const fp2 = {
   // Generic tower bytes use `c0 || c1`, but the BLS12-381 G2 point/signature wire encoding uses
   // `c1 || c0`, so keep this local wrapper instead of changing generic field serialization.
-  encode({ c0, c1 }: Fp2): TRet<Uint8Array> {
+  encode({ c0, c1 }: Fp2): Uint8Array<ArrayBuffer> {
     const { BYTES: L } = Fp;
-    return concatBytes(numberToBytesBE(c1, L), numberToBytesBE(c0, L)) as TRet<Uint8Array>;
+    return concatBytes(numberToBytesBE(c1, L), numberToBytesBE(c0, L));
   },
-  decode(bytes: TArg<Uint8Array>) {
+  decode(bytes: Uint8Array) {
     const { BYTES: L } = Fp;
     return Fp2.create({
       c0: decodeFp(bytes.subarray(L)),
@@ -367,7 +365,7 @@ const fp2 = {
   },
 };
 const BaseFp = Fp;
-function decodeFp(bytes: TArg<Uint8Array>): Fp {
+function decodeFp(bytes: Uint8Array): Fp {
   return Fp.fromBytes(bytes);
 }
 type Mask = { compressed: boolean; infinity: boolean; sort: boolean };
@@ -376,18 +374,18 @@ type Mask = { compressed: boolean; infinity: boolean; sort: boolean };
 // whether uncompressed form is allowed. Copy-paste decoders were diverging.
 const coder = <T>(
   name: 'G1' | 'G2',
-  Fp: TArg<IField<T>>,
+  Fp: IField<T>,
   b: T,
-  encode: TArg<(v: T) => TRet<Uint8Array>>,
-  decode: TArg<(bytes: TArg<Uint8Array>) => T>,
+  encode: (v: T) => Uint8Array<ArrayBuffer>,
+  decode: (bytes: Uint8Array) => T,
   yparts: (y: T) => bigint[]
 ) => {
   const F = Fp as IField<T>;
-  const enc = encode as (v: T) => TRet<Uint8Array>;
-  const dec = decode as (bytes: TArg<Uint8Array>) => T;
+  const enc = encode as (v: T) => Uint8Array<ArrayBuffer>;
+  const dec = decode as (bytes: Uint8Array) => T;
   const W = F.BYTES;
   return (allowUncompressed: boolean) => ({
-    encode(point: WeierstrassPoint<T>, compressed = true): TRet<Uint8Array> {
+    encode(point: WeierstrassPoint<T>, compressed = true): Uint8Array<ArrayBuffer> {
       if (!compressed && !allowUncompressed)
         throw new Error('invalid signature: expected compressed encoding');
       const infinity = point.is0();
@@ -395,9 +393,9 @@ const coder = <T>(
       const bytes = compressed ? enc(x) : concatBytes(enc(x), enc(y));
       let sort;
       if (compressed && !infinity) sort = sortBit(yparts(y), BaseFp.ORDER);
-      return setMask(bytes, { compressed, infinity, sort }) as TRet<Uint8Array>;
+      return setMask(bytes, { compressed, infinity, sort }) as Uint8Array<ArrayBuffer>;
     },
-    decode(bytes: TArg<Uint8Array>): AffinePoint<T> {
+    decode(bytes: Uint8Array): AffinePoint<T> {
       const raw = allowUncompressed
         ? abytes(bytes, undefined, 'point')
         : abytes(bytes, W, 'signature');
@@ -443,7 +441,7 @@ function validateMask({ compressed, infinity, sort }: Mask) {
   )
     throw new Error('invalid encoding flag');
 }
-function parseMask(bytes: TArg<Uint8Array>) {
+function parseMask(bytes: Uint8Array) {
   // Copy, so we can remove mask data.
   bytes = copyBytes(bytes);
   const mask = bytes[0] & 0b1110_0000;
@@ -458,7 +456,7 @@ function parseMask(bytes: TArg<Uint8Array>) {
 // Internal helper only: mutates a non-empty fresh buffer in place and just
 // sets bits. Keep the same invalid-flag guard as parseMask() so encoders cannot
 // manufacture states that decoders already reject.
-function setMask(bytes: TArg<Uint8Array>, mask: Partial<Mask>) {
+function setMask(bytes: Uint8Array, mask: Partial<Mask>) {
   if (bytes[0] & 0b1110_0000) throw new Error('setMask: non-empty mask');
   validateMask({ compressed: !!mask.compressed, infinity: !!mask.infinity, sort: !!mask.sort });
   if (mask.compressed) bytes[0] |= 0b1000_0000;
@@ -476,11 +474,11 @@ const g1coder = coder(
   (y: Fp) => [y]
 );
 const g1 = { point: g1coder(true), sig: g1coder(false) };
-const signatureG1ToBytes = (point: WeierstrassPoint<Fp>): TRet<Uint8Array> => {
+const signatureG1ToBytes = (point: WeierstrassPoint<Fp>): Uint8Array<ArrayBuffer> => {
   point.assertValidity();
   return g1.sig.encode(point);
 };
-function signatureG1FromBytes(bytes: TArg<Uint8Array>): WeierstrassPoint<Fp> {
+function signatureG1FromBytes(bytes: Uint8Array): WeierstrassPoint<Fp> {
   const Point = bls12_381.G1.Point;
   const point = Point.fromAffine(g1.sig.decode(bytes));
   point.assertValidity();
@@ -492,11 +490,11 @@ const g2coder = coder('G2', Fp2, bls12_381_CURVE_G2.b, fp2.encode, fp2.decode, (
   y.c0,
 ]);
 const g2 = { point: g2coder(true), sig: g2coder(false) };
-const signatureG2ToBytes = (point: WeierstrassPoint<Fp2>): TRet<Uint8Array> => {
+const signatureG2ToBytes = (point: WeierstrassPoint<Fp2>): Uint8Array<ArrayBuffer> => {
   point.assertValidity();
   return g2.sig.encode(point);
 };
-function signatureG2FromBytes(bytes: TArg<Uint8Array>) {
+function signatureG2FromBytes(bytes: Uint8Array) {
   const Point = bls12_381.G2.Point;
   const point = Point.fromAffine(g2.sig.decode(bytes));
   point.assertValidity();
@@ -505,7 +503,7 @@ function signatureG2FromBytes(bytes: TArg<Uint8Array>) {
 
 const signatureCoders = {
   ShortSignature: {
-    fromBytes(bytes: TArg<Uint8Array>) {
+    fromBytes(bytes: Uint8Array) {
       return signatureG1FromBytes(abytes(bytes));
     },
     fromHex(hex: string): WeierstrassPoint<Fp> {
@@ -523,7 +521,7 @@ const signatureCoders = {
     },
   },
   LongSignature: {
-    fromBytes(bytes: TArg<Uint8Array>): WeierstrassPoint<Fp2> {
+    fromBytes(bytes: Uint8Array): WeierstrassPoint<Fp2> {
       return signatureG2FromBytes(abytes(bytes));
     },
     fromHex(hex: string): WeierstrassPoint<Fp2> {
@@ -559,7 +557,7 @@ const G1_Point = weierstrass(bls12_381_CURVE_G1, {
     _c: WeierstrassPointCons<Fp>,
     point: WeierstrassPoint<Fp>,
     isComp: boolean
-  ): TRet<Uint8Array> => g1.point.encode(point, isComp) as TRet<Uint8Array>,
+  ): Uint8Array<ArrayBuffer> => g1.point.encode(point, isComp),
   // Checks is the point resides in prime-order subgroup.
   // point.isTorsionFree() should return true for valid points
   // It returns false for shitty points.
@@ -593,7 +591,7 @@ const G2_Point = weierstrass(bls12_381_CURVE_G2, {
     _c: WeierstrassPointCons<Fp2>,
     point: WeierstrassPoint<Fp2>,
     isComp: boolean
-  ): TRet<Uint8Array> => g2.point.encode(point, isComp) as TRet<Uint8Array>,
+  ): Uint8Array<ArrayBuffer> => g2.point.encode(point, isComp),
   // https://eprint.iacr.org/2021/1130.pdf
   // Older version: https://eprint.iacr.org/2019/814.pdf
   isTorsionFree: (c, P): boolean => {

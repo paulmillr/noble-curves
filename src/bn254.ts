@@ -64,7 +64,7 @@ import { Field, type IField } from './abstract/modular.ts';
 import type { Fp, Fp12, Fp2 } from './abstract/tower.ts';
 import { psiFrobenius, tower12 } from './abstract/tower.ts';
 import { weierstrass, type WeierstrassOpts } from './abstract/weierstrass.ts';
-import { bitLen, type TRet } from './utils.ts';
+import { bitLen } from './utils.ts';
 // prettier-ignore
 const _0n = /* @__PURE__ */ BigInt(0), _1n = /* @__PURE__ */ BigInt(1), _2n = /* @__PURE__ */ BigInt(2), _3n = /* @__PURE__ */ BigInt(3);
 const _6n = /* @__PURE__ */ BigInt(6);
@@ -95,8 +95,7 @@ const bn254_G1_CURVE: WeierstrassOpts<bigint> = {
 // scalar rule that accepts any 256-bit integer.
 // These factories are side-effect free; mark them pure so single-export bundles can drop the rest.
 /** bn254 scalar field. */
-export const bn254_Fr: TRet<IField<bigint>> = /* @__PURE__ */ (() =>
-  Field(bn254_G1_CURVE.n) as TRet<IField<bigint>>)();
+export const bn254_Fr: IField<bigint> = /* @__PURE__ */ (() => Field(bn254_G1_CURVE.n))();
 
 // `3 / (i + 9)` from EIP-197, stored in noble's internal `(c0, c1) = (b, a)`
 // order rather than the spec's `a * i + b` notation.

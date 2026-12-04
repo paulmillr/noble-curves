@@ -32,15 +32,7 @@ import {
   type WeierstrassOpts,
   type WeierstrassPointCons,
 } from './abstract/weierstrass.ts';
-import {
-  abytes,
-  asciiToBytes,
-  bytesToNumberBE,
-  concatBytes,
-  copyBytes,
-  type TArg,
-  type TRet,
-} from './utils.ts';
+import { abytes, asciiToBytes, bytesToNumberBE, concatBytes, copyBytes } from './utils.ts';
 
 // Seems like generator was produced from some seed:
 // `Pointk1.BASE.multiply(Pointk1.Fn.inv(2n, N)).toAffine().x`
@@ -125,20 +117,19 @@ export const secp256k1: ECDSA = /* @__PURE__ */ ecdsa(Pointk1, sha256);
 // https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki
 // BIP-340 phrases tags as UTF-8, but all current standardized names here are 7-bit ASCII.
 // Public callers can supply arbitrary tags, so compute the prefix without retaining it.
-function taggedHash(tag: string, ...messages: TArg<Uint8Array[]>): TRet<Uint8Array> {
+function taggedHash(tag: string, ...messages: Uint8Array[]): Uint8Array<ArrayBuffer> {
   const tagH = sha256(asciiToBytes(tag));
-  return sha256(concatBytes(tagH, tagH, ...messages)) as TRet<Uint8Array>;
+  return sha256(concatBytes(tagH, tagH, ...messages));
 }
 
 // ECDSA compact points are 33-byte. Schnorr is 32: we strip first byte 0x02 or 0x03
-const pointToBytes = (point: TArg<PointType<bigint>>): TRet<Uint8Array> =>
-  point.toBytes(true).slice(1) as TRet<Uint8Array>;
-const affineXToBytes = ({ x }: { x: bigint }): TRet<Uint8Array> =>
-  Fpk1.toBytes(x) as TRet<Uint8Array>;
+const pointToBytes = (point: PointType<bigint>): Uint8Array<ArrayBuffer> =>
+  point.toBytes(true).slice(1);
+const affineXToBytes = ({ x }: { x: bigint }): Uint8Array<ArrayBuffer> => Fpk1.toBytes(x);
 const hasEven = (y: bigint) => !Fpk1.isOdd(y);
 
 // Calculate point, scalar and bytes
-function schnorrGetExtPubKey(priv: TArg<Uint8Array>) {
+function schnorrGetExtPubKey(priv: Uint8Array) {
   const { Fn, BASE } = Pointk1;
   const d_ = Fn.fromBytes(abytes(priv, 32, 'secretKey'));
   const p = BASE.multiply(d_); // P = d'⋅G; 0 < d' < n check is done inside
@@ -167,12 +158,12 @@ function lift_x(x: bigint): PointType<bigint> {
 // parses big-endian bytes and does not enforce the fixed-width contract itself.
 const num = bytesToNumberBE;
 /** Create tagged hash, convert it to bigint, reduce modulo-n. */
-function challenge(...args: TArg<Uint8Array[]>): bigint {
+function challenge(...args: Uint8Array[]): bigint {
   return Pointk1.Fn.create(num(taggedHash('BIP0340/challenge', ...args)));
 }
 
 /** Schnorr public key is just `x` coordinate of Point as per BIP340. */
-function schnorrGetPublicKey(secretKey: TArg<Uint8Array>): TRet<Uint8Array> {
+function schnorrGetPublicKey(secretKey: Uint8Array): Uint8Array<ArrayBuffer> {
   return schnorrGetExtPubKey(secretKey).bytes; // d'=int(sk). Fail if d'=0 or d'≥n. Ret bytes(d'⋅G)
 }
 
@@ -183,10 +174,10 @@ function schnorrGetPublicKey(secretKey: TArg<Uint8Array>): TRet<Uint8Array> {
  * deterministic signing against side-channel and fault-injection attacks.
  */
 function schnorrSign(
-  message: TArg<Uint8Array>,
-  secretKey: TArg<Uint8Array>,
-  auxRand: TArg<Uint8Array> = randomBytes(32)
-): TRet<Uint8Array> {
+  message: Uint8Array,
+  secretKey: Uint8Array,
+  auxRand: Uint8Array = randomBytes(32)
+): Uint8Array<ArrayBuffer> {
   const { Fn, BASE } = Pointk1;
   // Snapshot once: nonce, challenge, and self-verification must use one transcript.
   const m = copyBytes(abytes(message, undefined, 'message'));
@@ -211,18 +202,14 @@ function schnorrSign(
   sig.set(Fn.toBytes(Fn.create(k + e * d)), 32);
   // If Verify(bytes(P), m, sig) (see below) returns failure, abort
   if (!schnorrVerify(sig, m, px)) throw new Error('sign: Invalid signature produced');
-  return sig as TRet<Uint8Array>;
+  return sig;
 }
 
 /**
  * Verifies Schnorr signature.
  * Will swallow errors & return false except for initial type validation of arguments.
  */
-function schnorrVerify(
-  signature: TArg<Uint8Array>,
-  message: TArg<Uint8Array>,
-  publicKey: TArg<Uint8Array>
-): boolean {
+function schnorrVerify(signature: Uint8Array, message: Uint8Array, publicKey: Uint8Array): boolean {
   const { Fp, Fn, BASE } = Pointk1;
   // The parsed r and hashed r must come from the same byte snapshot.
   const sig = copyBytes(abytes(signature, 64, 'signature'));
@@ -265,7 +252,10 @@ export type SecpSchnorr = {
    * @param seed - Optional seed for deterministic testing or custom randomness.
    * @returns Fresh secret/public keypair.
    */
-  keygen: (seed?: TArg<Uint8Array>) => { secretKey: TRet<Uint8Array>; publicKey: TRet<Uint8Array> };
+  keygen: (seed?: Uint8Array) => {
+    secretKey: Uint8Array<ArrayBuffer>;
+    publicKey: Uint8Array<ArrayBuffer>;
+  };
   /**
    * Derive the x-only public key from a secret key.
    * @param secretKey - Secret key bytes.
@@ -293,9 +283,9 @@ export type SecpSchnorr = {
   /** Helper utilities for Schnorr-specific key handling and tagged hashing. */
   utils: {
     /** Generate one Schnorr secret key. */
-    randomSecretKey: (seed?: TArg<Uint8Array>) => TRet<Uint8Array>;
+    randomSecretKey: (seed?: Uint8Array) => Uint8Array<ArrayBuffer>;
     /** Convert one point into its x-only BIP340 byte encoding. */
-    pointToBytes: (point: TArg<PointType<bigint>>) => TRet<Uint8Array>;
+    pointToBytes: (point: PointType<bigint>) => Uint8Array<ArrayBuffer>;
     /** Lift one x coordinate into the unique even-Y point. */
     lift_x: typeof lift_x;
     /** Compute a BIP340 tagged hash. */
@@ -322,7 +312,7 @@ export type SecpSchnorr = {
 export const schnorr: SecpSchnorr = /* @__PURE__ */ (() => {
   const size = 32;
   const seedLength = 48;
-  const randomSecretKey = (seed?: TArg<Uint8Array>): TRet<Uint8Array> => {
+  const randomSecretKey = (seed?: Uint8Array): Uint8Array<ArrayBuffer> => {
     seed = seed === undefined ? randomBytes(seedLength) : seed;
     return mapHashToField(abytes(seed, seedLength, 'seed'), secp256k1_CURVE.n);
   };
@@ -433,7 +423,7 @@ export const secp256k1_hasher: H2CHasher<WeierstrassPointCons<bigint>> = /* @__P
  * const deal = secp256k1_FROST.trustedDealer({ min: 2, max: 3 }, [alice, bob, carol]);
  * ```
  */
-export const secp256k1_FROST: TRet<FROST> = /* @__PURE__ */ (() =>
+export const secp256k1_FROST: FROST = /* @__PURE__ */ (() =>
   createFROST({
     name: 'FROST-secp256k1-SHA256-v1',
     Point: Pointk1,
@@ -442,13 +432,13 @@ export const secp256k1_FROST: TRet<FROST> = /* @__PURE__ */ (() =>
   }))();
 
 // Taproot utils
-function parseFrostPoint(bytes: TArg<Uint8Array>): PointType<bigint> {
+function parseFrostPoint(bytes: Uint8Array): PointType<bigint> {
   return Pointk1.fromBytes(abytes(bytes, 33, 'point'));
 }
 
 // `undefined` means "disable TapTweak entirely"; callers that want the BIP-341/BIP-386 empty
 // merkle root must pass `new Uint8Array(0)` explicitly.
-function tweak(point: PointType<bigint>, merkleRoot?: TArg<Uint8Array>): bigint {
+function tweak(point: PointType<bigint>, merkleRoot?: Uint8Array): bigint {
   if (merkleRoot === undefined) return _0n;
   const x = pointToBytes(point);
   const t = bytesToNumberBE(taggedHash('TapTweak', x, merkleRoot));
@@ -457,10 +447,10 @@ function tweak(point: PointType<bigint>, merkleRoot?: TArg<Uint8Array>): bigint 
   if (!Pointk1.Fn.isValid(t)) throw new Error('invalid TapTweak hash');
   return t;
 }
-function frostPubToEvenY(pub: TArg<FrostPublic>): TRet<FrostPublic> {
+function frostPubToEvenY(pub: FrostPublic): FrostPublic {
   const VK = parseFrostPoint(pub.commitments[0]);
   // Keep aliasing on the already-even path so wrapper callers can skip unnecessary cloning.
-  if (hasEven(VK.y)) return pub as TRet<FrostPublic>;
+  if (hasEven(VK.y)) return pub;
   return {
     signers: { min: pub.signers.min, max: pub.signers.max },
     commitments: pub.commitments.map((i) => parseFrostPoint(i).negate().toBytes()),
@@ -470,35 +460,28 @@ function frostPubToEvenY(pub: TArg<FrostPublic>): TRet<FrostPublic> {
         parseFrostPoint(v).negate().toBytes(),
       ])
     ),
-  } as TRet<FrostPublic>;
+  };
 }
-function frostSecretToEvenY(s: TArg<FrostSecret>, pub: TArg<FrostPublic>): TRet<FrostSecret> {
+function frostSecretToEvenY(s: FrostSecret, pub: FrostPublic): FrostSecret {
   const VK = parseFrostPoint(pub.commitments[0]);
   // Keep aliasing on the already-even path so wrapper callers can preserve package identity.
-  if (hasEven(VK.y)) return s as TRet<FrostSecret>;
+  if (hasEven(VK.y)) return s;
   const Fn = Pointk1.Fn;
   return {
     ...s,
     signingShare: Fn.toBytes(Fn.neg(Fn.fromBytes(s.signingShare))),
-  } as TRet<FrostSecret>;
+  };
 }
-function frostNoncesToEvenY(
-  groupCommitment: PointType<bigint>,
-  nonces: TArg<Nonces>
-): TRet<Nonces> {
-  if (hasEven(groupCommitment.y)) return nonces as TRet<Nonces>;
+function frostNoncesToEvenY(groupCommitment: PointType<bigint>, nonces: Nonces): Nonces {
+  if (hasEven(groupCommitment.y)) return nonces;
   const Fn = Pointk1.Fn;
   return {
     binding: Fn.toBytes(Fn.neg(Fn.fromBytes(nonces.binding))),
     hiding: Fn.toBytes(Fn.neg(Fn.fromBytes(nonces.hiding))),
-  } as TRet<Nonces>;
+  };
 }
 
-function frostTweakSecret(
-  s: TArg<FrostSecret>,
-  pub: TArg<FrostPublic>,
-  merkleRoot?: TArg<Uint8Array>
-): TRet<FrostSecret> {
+function frostTweakSecret(s: FrostSecret, pub: FrostPublic, merkleRoot?: Uint8Array): FrostSecret {
   const Fn = Pointk1.Fn;
   const keyPackage = frostSecretToEvenY(s, pub);
   const evenPub = frostPubToEvenY(pub);
@@ -507,13 +490,10 @@ function frostTweakSecret(
   return {
     identifier: keyPackage.identifier,
     signingShare,
-  } as TRet<FrostSecret>;
+  };
 }
 
-function frostTweakPublic(
-  pub: TArg<FrostPublic>,
-  merkleRoot?: TArg<Uint8Array>
-): TRet<FrostPublic> {
+function frostTweakPublic(pub: FrostPublic, merkleRoot?: Uint8Array): FrostPublic {
   const PKPackage = frostPubToEvenY(pub);
   const t = tweak(parseFrostPoint(PKPackage.commitments[0]), merkleRoot);
   // Disabled TapTweak (t=0): return the even-Y-normalized package as-is. multiply() rejects
@@ -535,7 +515,7 @@ function frostTweakPublic(
     signers: { min: PKPackage.signers.min, max: PKPackage.signers.max },
     commitments,
     verifyingShares,
-  } as TRet<FrostPublic>;
+  } as FrostPublic;
 }
 
 /**
@@ -552,7 +532,7 @@ function frostTweakPublic(
  * const deal = schnorr_FROST.trustedDealer({ min: 2, max: 3 }, [alice, bob, carol]);
  * ```
  */
-export const schnorr_FROST: TRet<FROST> = /* @__PURE__ */ (() =>
+export const schnorr_FROST: FROST = /* @__PURE__ */ (() =>
   createFROST({
     name: 'FROST-secp256k1-SHA256-TR-v1',
     Point: Pointk1,
@@ -585,8 +565,8 @@ export const schnorr_FROST: TRet<FROST> = /* @__PURE__ */ (() =>
     adjustSecret: frostSecretToEvenY,
     adjustTx: {
       // Compat with official implementation
-      encode: (tx) => tx.subarray(1) as TRet<Uint8Array>,
-      decode: (tx) => concatBytes(Uint8Array.of(0x02), tx) as TRet<Uint8Array>,
+      encode: (tx) => tx.subarray(1) as Uint8Array<ArrayBuffer>,
+      decode: (tx) => concatBytes(Uint8Array.of(0x02), tx),
     },
     adjustDKG: (k) => {
       // Compatibility with frost-secp256k1-tr: DKG output is auto-tweaked with the

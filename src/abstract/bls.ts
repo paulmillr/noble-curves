@@ -23,8 +23,6 @@ import {
   randomBytes,
   _getOwnOption,
   validateObject,
-  type TArg,
-  type TRet,
 } from '../utils.ts';
 import { type CurveLengths } from './curve.ts';
 import {
@@ -60,7 +58,7 @@ export type BlsShortSignatureCoder<Fp> = {
    * @param bytes - Compressed signature bytes.
    * @returns Parsed signature point.
    */
-  fromBytes(bytes: TArg<Uint8Array>): WeierstrassPoint<Fp>;
+  fromBytes(bytes: Uint8Array): WeierstrassPoint<Fp>;
   /**
    * Parse a compressed signature from a hex string.
    * @param hex - Compressed signature hex string.
@@ -72,7 +70,7 @@ export type BlsShortSignatureCoder<Fp> = {
    * @param point - Signature point.
    * @returns Compressed signature bytes.
    */
-  toBytes(point: WeierstrassPoint<Fp>): TRet<Uint8Array>;
+  toBytes(point: WeierstrassPoint<Fp>): Uint8Array<ArrayBuffer>;
   /**
    * Encode a signature point into a hex string.
    * @param point - Signature point.
@@ -92,7 +90,7 @@ export type BlsLongSignatureCoder<Fp> = {
    * @param bytes - Compressed signature bytes.
    * @returns Parsed signature point.
    */
-  fromBytes(bytes: TArg<Uint8Array>): WeierstrassPoint<Fp>;
+  fromBytes(bytes: Uint8Array): WeierstrassPoint<Fp>;
   /**
    * Parse a compressed signature from a hex string.
    * @param hex - Compressed signature hex string.
@@ -104,7 +102,7 @@ export type BlsLongSignatureCoder<Fp> = {
    * @param point - Signature point.
    * @returns Compressed signature bytes.
    */
-  toBytes(point: WeierstrassPoint<Fp>): TRet<Uint8Array>;
+  toBytes(point: WeierstrassPoint<Fp>): Uint8Array<ArrayBuffer>;
   /**
    * Encode a signature point into a hex string.
    * @param point - Signature point.
@@ -204,7 +202,7 @@ export type BlsPairing = {
    * @param seed - Optional seed material.
    * @returns Secret key bytes.
    */
-  randomSecretKey: (seed?: TArg<Uint8Array>) => TRet<Uint8Array>;
+  randomSecretKey: (seed?: Uint8Array) => Uint8Array<ArrayBuffer>;
 };
 
 /**
@@ -228,7 +226,7 @@ export type BlsPairingParams = {
    * @param len - Requested byte length.
    * @returns Random bytes.
    */
-  randomBytes?: (len?: number) => TRet<Uint8Array>;
+  randomBytes?: (len?: number) => Uint8Array;
   /**
    * Optional hook for curve-specific untwisting after precomputation.
    * Used by BN254 after the Miller loop.
@@ -301,7 +299,7 @@ export interface BlsCurvePair {
   };
   /** Utility helpers shared by hashers and signers. */
   utils: {
-    randomSecretKey: (seed?: TArg<Uint8Array>) => TRet<Uint8Array>;
+    randomSecretKey: (seed?: Uint8Array) => Uint8Array<ArrayBuffer>;
     calcPairingPrecomputes: BlsPairing['calcPairingPrecomputes'];
   };
   /** Public pairing parameters exposed for introspection. */
@@ -329,7 +327,7 @@ export interface BlsCurvePairWithSignatures extends BlsCurvePairWithHashers {
   shortSignatures: BlsSigs<Fp2, bigint>;
 }
 
-type BLSInput = TArg<Uint8Array>;
+type BLSInput = Uint8Array;
 /** BLS signer helpers for one signature mode. */
 export interface BlsSigs<P, S> {
   /** Byte lengths for secret keys, public keys, and signatures. */
@@ -339,8 +337,8 @@ export interface BlsSigs<P, S> {
    * @param seed - Optional seed material.
    * @returns Secret and public key pair.
    */
-  keygen(seed?: TArg<Uint8Array>): {
-    secretKey: TRet<Uint8Array>;
+  keygen(seed?: Uint8Array): {
+    secretKey: Uint8Array<ArrayBuffer>;
     publicKey: WeierstrassPoint<P>;
   };
   /**
@@ -348,14 +346,14 @@ export interface BlsSigs<P, S> {
    * @param secretKey - Secret key bytes.
    * @returns Public-key point.
    */
-  getPublicKey(secretKey: TArg<Uint8Array>): WeierstrassPoint<P>;
+  getPublicKey(secretKey: Uint8Array): WeierstrassPoint<P>;
   /**
    * Sign a message already hashed onto the signature subgroup.
    * @param hashedMessage - Message mapped to the signature subgroup.
    * @param secretKey - Secret key bytes.
    * @returns Signature point.
    */
-  sign(hashedMessage: WeierstrassPoint<S>, secretKey: TArg<Uint8Array>): WeierstrassPoint<S>;
+  sign(hashedMessage: WeierstrassPoint<S>, secretKey: Uint8Array): WeierstrassPoint<S>;
   /**
    * Verify one signature against one public key and hashed message.
    * Wrongly typed inputs and encoded signatures or keys of the wrong length throw. Correctly sized
@@ -410,7 +408,7 @@ export interface BlsSigs<P, S> {
    * @param DST - Optional domain separation tag.
    * @returns Curve point on the signature subgroup.
    */
-  hash(message: TArg<Uint8Array>, DST?: TArg<string | Uint8Array>): WeierstrassPoint<S>;
+  hash(message: Uint8Array, DST?: string | Uint8Array): WeierstrassPoint<S>;
   /** Signature codec for this mode. */
   Signature: BlsLongSignatureCoder<S>;
 }
@@ -439,10 +437,10 @@ function aNonEmpty(arr: any[]) {
 
 // This should be enough for bn254, no need to export full stuff?
 function createBlsPairing(
-  fields: TArg<BlsFields>,
+  fields: BlsFields,
   G1: WeierstrassPointCons<Fp>,
   G2: WeierstrassPointCons<Fp2>,
-  params: TArg<BlsPairingParams>
+  params: BlsPairingParams
 ): BlsPairing {
   validateObject(
     fields as any,
@@ -714,10 +712,10 @@ function createBlsPairing(
   const rand = _getOwnOption(params as BlsPairingParams, 'randomBytes') ?? randomBytes;
   // Seeded calls deterministically reduce exactly `lengths.seed` bytes into `1..Fr.ORDER-1`;
   // omitting `seed` just fills that input buffer from the configured RNG first.
-  const randomSecretKey = (seed?: TArg<Uint8Array>): TRet<Uint8Array> => {
+  const randomSecretKey = (seed?: Uint8Array): Uint8Array<ArrayBuffer> => {
     seed = seed === undefined ? rand(lengths.seed) : seed;
     abytes(seed, lengths.seed, 'seed');
-    return mapHashToField(seed, Fr.ORDER) as TRet<Uint8Array>;
+    return mapHashToField(seed, Fr.ORDER);
   };
   Object.freeze(lengths);
   return {
@@ -737,7 +735,7 @@ function createBlsSig<P, S>(
   PubPoint: WeierstrassPointCons<P>,
   SigPoint: WeierstrassPointCons<S>,
   isSigG1: boolean,
-  hashToSigCurve: (msg: TArg<Uint8Array>, options?: TArg<H2CDSTOpts>) => WeierstrassPoint<S>,
+  hashToSigCurve: (msg: Uint8Array, options?: H2CDSTOpts) => WeierstrassPoint<S>,
   SignatureCoder?: BlsLongSignatureCoder<S>
 ): BlsSigs<P, S> {
   const { Fr, Fp12, pairingBatch, randomSecretKey, lengths } = blsPairing;
@@ -810,13 +808,13 @@ function createBlsSig<P, S>(
     : (a: PubPoint, b: SigPoint) => ({ g1: b, g2: a }) as PairingInput;
   return Object.freeze({
     lengths: Object.freeze({ ...lengths, secretKey: Fr.BYTES }),
-    keygen(seed?: TArg<Uint8Array>) {
+    keygen(seed?: Uint8Array) {
       const secretKey = randomSecretKey(seed);
       const publicKey = this.getPublicKey(secretKey);
       return { secretKey, publicKey };
     },
     // P = pk x G
-    getPublicKey(secretKey: TArg<Uint8Array>): PubPoint {
+    getPublicKey(secretKey: Uint8Array): PubPoint {
       let sec;
       try {
         sec = PubPoint.Fn.fromBytes(secretKey);
@@ -826,7 +824,7 @@ function createBlsSig<P, S>(
       return PubPoint.BASE.multiply(sec);
     },
     // S = pk x H(m)
-    sign(message: SigPoint, secretKey: TArg<Uint8Array>, unusedArg?: any): SigPoint {
+    sign(message: SigPoint, secretKey: Uint8Array, unusedArg?: any): SigPoint {
       if (unusedArg != null) throw new Error('sign() expects 2 arguments');
       const sec = PubPoint.Fn.fromBytes(secretKey);
       // BLS/BN point APIs allow infinity for compatibility; raw message bytes still fail amsg().
@@ -936,7 +934,7 @@ function createBlsSig<P, S>(
       return agg;
     },
 
-    hash(messageBytes: TArg<Uint8Array>, DST?: TArg<string | Uint8Array>): SigPoint {
+    hash(messageBytes: Uint8Array, DST?: string | Uint8Array): SigPoint {
       abytes(messageBytes);
       // Only omitted DST uses the default; explicit empty DST must reach normDST validation.
       const opts = DST === undefined ? undefined : { DST };
@@ -973,10 +971,10 @@ type BlsSignatureCoders = Partial<{
  * ```
  */
 export function blsBasic(
-  fields: TArg<BlsFields>,
+  fields: BlsFields,
   G1_Point: WeierstrassPointCons<Fp>,
   G2_Point: WeierstrassPointCons<Fp2>,
-  params: TArg<BlsPairingParams>
+  params: BlsPairingParams
 ): BlsCurvePair {
   // Fields are specific for curve, so for now we'll need to pass them with opts
   const { Fp, Fr, Fp2, Fp12 } = fields;
@@ -1023,11 +1021,11 @@ export function blsBasic(
 
 // We can export this too, but seems there is not much reasons for now? If user wants hasher, they can just create hasher.
 function blsHashers(
-  fields: TArg<BlsFields>,
+  fields: BlsFields,
   G1_Point: WeierstrassPointCons<Fp>,
   G2_Point: WeierstrassPointCons<Fp2>,
-  params: TArg<BlsPairingParams>,
-  hasherParams: TArg<BlsHasherParams>
+  params: BlsPairingParams,
+  hasherParams: BlsHasherParams
 ): BlsCurvePairWithHashers {
   const base = blsBasic(fields, G1_Point, G2_Point, params);
   validateObject(
@@ -1091,11 +1089,11 @@ function blsHashers(
  * ```
  */
 export function bls(
-  fields: TArg<BlsFields>,
+  fields: BlsFields,
   G1_Point: WeierstrassPointCons<Fp>,
   G2_Point: WeierstrassPointCons<Fp2>,
-  params: TArg<BlsPairingParams>,
-  hasherParams: TArg<BlsHasherParams>,
+  params: BlsPairingParams,
+  hasherParams: BlsHasherParams,
   signatureCoders: BlsSignatureCoders
 ): BlsCurvePairWithSignatures {
   const base = blsHashers(fields, G1_Point, G2_Point, params, hasherParams);

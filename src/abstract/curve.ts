@@ -19,8 +19,6 @@ import {
   isPosBig,
   validateObject,
   type Signer,
-  type TArg,
-  type TRet,
 } from '../utils.ts';
 import { Field, FpInvertBatch, validateField, type IField } from './modular.ts';
 
@@ -349,7 +347,7 @@ function validateTableBytes(numPoints: number, fpBytes: number): void {
 }
 
 /** RNG interface used for scalar / nonce blinding. */
-export type RandomBytes = (bytesLength?: number) => TRet<Uint8Array>;
+export type RandomBytes = (bytesLength?: number) => Uint8Array;
 
 /**
  * Probes an RNG once, at construction time: returns `undefined` when it is unavailable —
@@ -376,9 +374,9 @@ export type RandomBytes = (bytesLength?: number) => TRet<Uint8Array>;
  * ```
  */
 export function probeRandomBytes(
-  randomBytes: TArg<RandomBytes | undefined>,
+  randomBytes: RandomBytes | undefined,
   length: number
-): TRet<RandomBytes | undefined> {
+): RandomBytes | undefined {
   if (randomBytes === undefined) return undefined;
   afunction(randomBytes, 'randomBytes');
   try {
@@ -387,7 +385,7 @@ export function probeRandomBytes(
   } catch {
     return undefined;
   }
-  return randomBytes as TRet<RandomBytes>;
+  return randomBytes;
 }
 
 function validateMSMPoints(points: any[], c: any) {
@@ -981,16 +979,16 @@ export type ValidCurveParams<T> = {
   Gy: T;
 };
 
-function createField<T>(order: bigint, field?: TArg<IField<T>>, isLE?: boolean): TRet<IField<T>> {
+function createField<T>(order: bigint, field?: IField<T>, isLE?: boolean): IField<T> {
   if (field) {
     // Reuse supplied field overrides as-is; `isLE` only affects freshly constructed fallback
     // fields, and validateField() below only checks the arithmetic subset, not full byte/cmov
     // behavior.
     if (field.ORDER !== order) throw new Error('Field.ORDER must match order: Fp == p, Fn == n');
     validateField(field);
-    return field as TRet<IField<T>>;
+    return field;
   } else {
-    return Field(order, { isLE }) as unknown as TRet<IField<T>>;
+    return Field(order, { isLE }) as unknown as IField<T>;
   }
 }
 /** Pair of fields used by curve constructors. */
@@ -1031,9 +1029,9 @@ export type FpFn<T> = {
 export function createCurveFields<T>(
   type: 'weierstrass' | 'edwards',
   CURVE: ValidCurveParams<T>,
-  curveOpts: TArg<Partial<FpFn<T>>> = {},
+  curveOpts: Partial<FpFn<T>> = {},
   FpFnLE?: boolean
-): TRet<FpFn<T> & { CURVE: ValidCurveParams<T> }> {
+): FpFn<T> & { CURVE: ValidCurveParams<T> } {
   if (type !== 'weierstrass' && type !== 'edwards')
     throw new Error('expected curve type "weierstrass" or "edwards"');
   if (FpFnLE === undefined) FpFnLE = type === 'edwards';
@@ -1058,10 +1056,13 @@ export function createCurveFields<T>(
     if (!Fp.isValid(own[p])) throw new Error(`CURVE.${p} must be valid field element of CURVE.Fp`);
   }
   CURVE = Object.freeze({ ...CURVE, ...own });
-  return { CURVE, Fp, Fn } as TRet<FpFn<T> & { CURVE: ValidCurveParams<T> }>;
+  return { CURVE, Fp, Fn };
 }
 
-type KeygenFn = (seed?: Uint8Array) => { secretKey: Uint8Array; publicKey: Uint8Array };
+type KeygenFn = (seed?: Uint8Array) => {
+  secretKey: Uint8Array<ArrayBuffer>;
+  publicKey: Uint8Array<ArrayBuffer>;
+};
 /**
  * @param randomSecretKey - Secret-key generator.
  * @param getPublicKey - Public-key derivation helper.
@@ -1078,10 +1079,10 @@ type KeygenFn = (seed?: Uint8Array) => { secretKey: Uint8Array; publicKey: Uint8
  */
 export function createKeygen(
   randomSecretKey: Function,
-  getPublicKey: TArg<Signer['getPublicKey']>
-): TRet<KeygenFn> {
-  return function keygen(seed?: TArg<Uint8Array>) {
-    const secretKey = randomSecretKey(seed) as TRet<Uint8Array>;
-    return { secretKey, publicKey: getPublicKey(secretKey) as TRet<Uint8Array> };
+  getPublicKey: Signer['getPublicKey']
+): KeygenFn {
+  return function keygen(seed?: Uint8Array) {
+    const secretKey = randomSecretKey(seed) as Uint8Array<ArrayBuffer>;
+    return { secretKey, publicKey: getPublicKey(secretKey) as Uint8Array<ArrayBuffer> };
   };
 }

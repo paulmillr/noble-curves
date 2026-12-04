@@ -20,8 +20,6 @@ import {
   numberToBytesLE,
   _getOwnOption,
   validateObject,
-  type TArg,
-  type TRet,
 } from '../utils.ts';
 
 // Numbers aren't used in x25519 / x448 builds
@@ -219,7 +217,7 @@ export function invertCt(a: bigint, prime: bigint): bigint {
   return inverse;
 }
 
-function assertIsSquare<T>(Fp: TArg<IField<T>>, root: T, n: T): void {
+function assertIsSquare<T>(Fp: IField<T>, root: T, n: T): void {
   const F = Fp as IField<T>;
   if (!F.eql(F.sqr(root), n)) throw new Error('Cannot find square root');
 }
@@ -237,7 +235,7 @@ function aoddModulus(order: bigint, fnName: string): void {
 // const NUM =
 // n = 72057594037927816n;
 // Fp = Field(BigInt('0x1a0111ea397fe69a4b1ba7b6434bacd764774b84f38512bf6730d2a0f6b0f6241eabfffeb153ffffb9feffffffffaaab'));
-function sqrt3mod4<T>(Fp: TArg<IField<T>>, n: T) {
+function sqrt3mod4<T>(Fp: IField<T>, n: T) {
   const F = Fp as IField<T>;
   const p1div4 = (F.ORDER + _1n) / _4n;
   const root = F.pow(n, p1div4);
@@ -247,7 +245,7 @@ function sqrt3mod4<T>(Fp: TArg<IField<T>>, n: T) {
 
 // Equivalent `q = 5 (mod 8)` square-root formula (Atkin-style), not the RFC Appendix I.2 CMOV
 // pseudocode verbatim.
-function sqrt5mod8<T>(Fp: TArg<IField<T>>, n: T) {
+function sqrt5mod8<T>(Fp: IField<T>, n: T) {
   const F = Fp as IField<T>;
   const p5div8 = (F.ORDER - _5n) / _8n;
   const n2 = F.mul(n, _2n);
@@ -261,14 +259,14 @@ function sqrt5mod8<T>(Fp: TArg<IField<T>>, n: T) {
 
 // Based on RFC9380, Kong algorithm
 // prettier-ignore
-function sqrt9mod16(P: bigint): TRet<<T>(Fp: IField<T>, n: T) => T> {
+function sqrt9mod16(P: bigint): <T>(Fp: IField<T>, n: T) => T {
   const Fp_ = Field(P);
   const tn = tonelliShanks(P);
   const c1 = tn(Fp_, Fp_.neg(Fp_.ONE));//  1. c1 = sqrt(-1) in F, i.e., (c1^2) == -1 in F
   const c2 = tn(Fp_, c1);              //  2. c2 = sqrt(c1) in F, i.e., (c2^2) == c1 in F
   const c3 = tn(Fp_, Fp_.neg(c1));     //  3. c3 = sqrt(-c1) in F, i.e., (c3^2) == -c1 in F
   const c4 = (P + _7n) / _16n;         //  4. c4 = (q + 7) / 16        # Integer arithmetic
-  return (<T>(Fp: TArg<IField<T>>, n: T): T => {
+  return (<T>(Fp: IField<T>, n: T): T => {
     const F = Fp as IField<T>;
     let tv1 = F.pow(n, c4);            //  1. tv1 = x^c4
     let tv2 = F.mul(tv1, c1);          //  2. tv2 = c1 * tv1
@@ -282,7 +280,7 @@ function sqrt9mod16(P: bigint): TRet<<T>(Fp: IField<T>, n: T) => T> {
     const root = F.cmov(tv1, tv2, e3); // 10.  z = CMOV(tv1, tv2, e3)   # Select sqrt from tv1 & tv2
     assertIsSquare(F, root, n);
     return root;
-  }) as TRet<<T>(Fp: IField<T>, n: T) => T>;
+  });
 }
 
 /**
@@ -303,7 +301,7 @@ function sqrt9mod16(P: bigint): TRet<<T>(Fp: IField<T>, n: T) => T> {
  * const sqrt = tonelliShanks(17n)(Fp, 4n);
  * ```
  */
-export function tonelliShanks(P: bigint): TRet<<T>(Fp: IField<T>, n: T) => T> {
+export function tonelliShanks(P: bigint): <T>(Fp: IField<T>, n: T) => T {
   // Initialization (precomputation).
   // Caching initialization could boost perf by 7%.
   if (P < _3n) throw new Error('sqrt is not defined for small field');
@@ -325,13 +323,13 @@ export function tonelliShanks(P: bigint): TRet<<T>(Fp: IField<T>, n: T) => T> {
     if (Z++ > 1000) throw new Error('Cannot find square root: probably non-prime P');
   }
   // Fast-path; usually done before Z, but we do "primality test".
-  if (S === 1) return sqrt3mod4 as TRet<<T>(Fp: IField<T>, n: T) => T>;
+  if (S === 1) return sqrt3mod4;
 
   // Slow-path
   // TODO: test on Fp2 and others
   let cc = _Fp.pow(Z, Q); // c = z^Q
   const Q1div2 = (Q + _1n) / _2n;
-  return function tonelliSlow<T>(Fp: TArg<IField<T>>, n: T): T {
+  return function tonelliSlow<T>(Fp: IField<T>, n: T): T {
     const F = Fp as IField<T>;
     if (F.is0(n)) return n;
     // Check if n is a quadratic residue using Legendre symbol
@@ -370,7 +368,7 @@ export function tonelliShanks(P: bigint): TRet<<T>(Fp: IField<T>, n: T) => T> {
       R = F.mul(R, b); // R = R*b
     }
     return R;
-  } as TRet<<T>(Fp: IField<T>, n: T) => T>;
+  };
 }
 
 /**
@@ -397,12 +395,12 @@ export function tonelliShanks(P: bigint): TRet<<T>(Fp: IField<T>, n: T) => T> {
  * const sqrt = FpSqrt(17n)(Fp, 4n);
  * ```
  */
-export function FpSqrt(P: bigint): TRet<<T>(Fp: IField<T>, n: T) => T> {
+export function FpSqrt(P: bigint): <T>(Fp: IField<T>, n: T) => T {
   aoddModulus(P, 'Fp.sqrt');
   // P ≡ 3 (mod 4) => √n = n^((P+1)/4)
-  if (P % _4n === _3n) return sqrt3mod4 as TRet<<T>(Fp: IField<T>, n: T) => T>;
+  if (P % _4n === _3n) return sqrt3mod4;
   // P ≡ 5 (mod 8) => Atkin algorithm, page 10 of https://eprint.iacr.org/2012/685.pdf
-  if (P % _8n === _5n) return sqrt5mod8 as TRet<<T>(Fp: IField<T>, n: T) => T>;
+  if (P % _8n === _5n) return sqrt5mod8;
   // P ≡ 9 (mod 16) => Kong algorithm, page 11 of https://eprint.iacr.org/2012/685.pdf (algorithm 4)
   if (P % _16n === _9n) return sqrt9mod16(P);
   // Tonelli-Shanks algorithm
@@ -588,7 +586,7 @@ export interface IField<T> {
    * @param num - Input value.
    * @returns Fixed-width byte encoding.
    */
-  toBytes(num: T): Uint8Array;
+  toBytes(num: T): Uint8Array<ArrayBuffer>;
   /**
    * Decode one field value from fixed-width bytes.
    * @param bytes - Fixed-width byte encoding.
@@ -630,7 +628,7 @@ const FIELD_FIELDS = [
  * const Fp = validateField(Field(17n));
  * ```
  */
-export function validateField<T>(field: TArg<IField<T>>): TRet<IField<T>> {
+export function validateField<T>(field: IField<T>): IField<T> {
   aobject(field as any, 'field');
   if (typeof field.ORDER !== 'bigint')
     throw new TypeError('param "ORDER" is invalid: expected bigint, got ' + typeof field.ORDER);
@@ -643,7 +641,7 @@ export function validateField<T>(field: TArg<IField<T>>): TRet<IField<T>> {
   // numeric shape checks above but still breaks encoding helpers and cached-length assumptions.
   if (field.BYTES < 1 || field.BITS < 1) throw new Error('invalid field: expected BYTES/BITS > 0');
   if (field.ORDER <= _1n) throw new Error('invalid field: expected ORDER > 1, got ' + field.ORDER);
-  return field as TRet<IField<T>>;
+  return field;
 }
 
 // Generic field functions
@@ -665,7 +663,7 @@ export function validateField<T>(field: TArg<IField<T>>): TRet<IField<T>> {
  * const x = FpPow(Fp, 3n, 5n);
  * ```
  */
-export function FpPow<T>(Fp: TArg<IField<T>>, num: T, power: bigint): T {
+export function FpPow<T>(Fp: IField<T>, num: T, power: bigint): T {
   validateField(Fp);
   const F = Fp as IField<T>;
   // Non-bigint exponents (e.g. an accidental field element) coerce every comparison below to
@@ -727,17 +725,9 @@ export function FpPow<T>(Fp: TArg<IField<T>>, num: T, power: bigint): T {
  * const inv = FpInvertBatch(Fp, [1n, 2n, 4n]);
  * ```
  */
-export function FpInvertBatch<T>(Fp: TArg<IField<T>>, nums: T[], passZero: true): T[];
-export function FpInvertBatch<T>(
-  Fp: TArg<IField<T>>,
-  nums: T[],
-  passZero?: boolean
-): (T | undefined)[];
-export function FpInvertBatch<T>(
-  Fp: TArg<IField<T>>,
-  nums: T[],
-  passZero = false
-): (T | undefined)[] {
+export function FpInvertBatch<T>(Fp: IField<T>, nums: T[], passZero: true): T[];
+export function FpInvertBatch<T>(Fp: IField<T>, nums: T[], passZero?: boolean): (T | undefined)[];
+export function FpInvertBatch<T>(Fp: IField<T>, nums: T[], passZero = false): (T | undefined)[] {
   validateField(Fp);
   aarray(nums, 'nums');
   abool(passZero, 'passZero');
@@ -776,7 +766,7 @@ export function FpInvertBatch<T>(
  * const x = FpDiv(Fp, 6n, 3n);
  * ```
  */
-export function FpDiv<T>(Fp: TArg<IField<T>>, lhs: T, rhs: T | bigint): T {
+export function FpDiv<T>(Fp: IField<T>, lhs: T, rhs: T | bigint): T {
   validateField(Fp);
   const F = Fp as IField<T>;
   return F.mul(lhs, typeof rhs === 'bigint' ? invert(rhs, F.ORDER) : F.inv(rhs));
@@ -803,7 +793,7 @@ export function FpDiv<T>(Fp: TArg<IField<T>>, lhs: T, rhs: T | bigint): T {
  * const symbol = FpLegendre(Fp, 4n);
  * ```
  */
-export function FpLegendre<T>(Fp: TArg<IField<T>>, n: T): -1 | 0 | 1 {
+export function FpLegendre<T>(Fp: IField<T>, n: T): -1 | 0 | 1 {
   validateField(Fp);
   const F = Fp as IField<T>;
   aoddModulus(F.ORDER, 'FpLegendre');
@@ -833,7 +823,7 @@ export function FpLegendre<T>(Fp: TArg<IField<T>>, n: T): -1 | 0 | 1 {
  * const isSquare = FpIsSquare(Fp, 4n);
  * ```
  */
-export function FpIsSquare<T>(Fp: TArg<IField<T>>, n: T): boolean {
+export function FpIsSquare<T>(Fp: IField<T>, n: T): boolean {
   const l = FpLegendre(Fp as IField<T>, n);
   // Zero is a square too: 0 = 0^2, and Fp.sqrt(0) already returns 0.
   return l !== -1;
@@ -1083,7 +1073,7 @@ class _Field implements IField<bigint> {
  * Field(11n);
  * ```
  */
-export function Field(ORDER: bigint, opts: FieldOpts = {}): TRet<Readonly<FpField>> {
+export function Field(ORDER: bigint, opts: FieldOpts = {}): Readonly<FpField> {
   // Freeze the shared method surface before any instance is reachable; otherwise callers can
   // poison every Field instance by monkey-patching `_Field.prototype` even if each instance is
   // frozen. Freezing here instead of module scope keeps `_Field` tree-shakeable for importers
@@ -1107,7 +1097,7 @@ export function Field(ORDER: bigint, opts: FieldOpts = {}): TRet<Readonly<FpFiel
  * const root = FpSqrtOdd(Fp, 4n);
  * ```
  */
-export function FpSqrtOdd<T>(Fp: TArg<IField<T>>, elm: T): T {
+export function FpSqrtOdd<T>(Fp: IField<T>, elm: T): T {
   validateField(Fp);
   const F = Fp as IField<T>;
   if (!F.isOdd) throw new Error("Field doesn't have isOdd");
@@ -1129,7 +1119,7 @@ export function FpSqrtOdd<T>(Fp: TArg<IField<T>>, elm: T): T {
  * const root = FpSqrtEven(Fp, 4n);
  * ```
  */
-export function FpSqrtEven<T>(Fp: TArg<IField<T>>, elm: T): T {
+export function FpSqrtEven<T>(Fp: IField<T>, elm: T): T {
   validateField(Fp);
   const F = Fp as IField<T>;
   if (!F.isOdd) throw new Error("Field doesn't have isOdd");
@@ -1206,10 +1196,10 @@ export function getMinHashLength(fieldOrder: bigint): number {
  * ```
  */
 export function mapHashToField(
-  key: TArg<Uint8Array>,
+  key: Uint8Array,
   fieldOrder: bigint,
   isLE = false
-): TRet<Uint8Array> {
+): Uint8Array<ArrayBuffer> {
   abytes(key);
   abool(isLE, 'isLE');
   const len = key.length;

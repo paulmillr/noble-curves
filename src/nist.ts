@@ -15,7 +15,6 @@ import {
   type WeierstrassOpts,
   type WeierstrassPointCons,
 } from './abstract/weierstrass.ts';
-import { type TRet } from './utils.ts';
 
 // p = 2n**224n * (2n**32n-1n) + 2n**192n + 2n**96n - 1n
 // a = Fp256.create(BigInt('-3'));
@@ -154,7 +153,7 @@ export const p256_hasher: H2CHasher<WeierstrassPointCons<bigint>> = /* @__PURE__
  * const output = p256_oprf.oprf.finalize(input, blind.blind, evaluated);
  * ```
  */
-export const p256_oprf: TRet<OPRF> = /* @__PURE__ */ (() =>
+export const p256_oprf: OPRF = /* @__PURE__ */ (() =>
   createOPRF({
     name: 'P256-SHA256',
     Point: p256_Point,
@@ -174,7 +173,7 @@ export const p256_oprf: TRet<OPRF> = /* @__PURE__ */ (() =>
  * const deal = p256_FROST.trustedDealer({ min: 2, max: 3 }, [alice, bob, carol]);
  * ```
  */
-export const p256_FROST: TRet<FROST> = /* @__PURE__ */ (() =>
+export const p256_FROST: FROST = /* @__PURE__ */ (() =>
   createFROST({
     name: 'FROST-P256-SHA256-v1',
     Point: p256_Point,
@@ -237,7 +236,7 @@ export const p384_hasher: H2CHasher<WeierstrassPointCons<bigint>> = /* @__PURE__
  * const output = p384_oprf.oprf.finalize(input, blind.blind, evaluated);
  * ```
  */
-export const p384_oprf: TRet<OPRF> = /* @__PURE__ */ (() =>
+export const p384_oprf: OPRF = /* @__PURE__ */ (() =>
   createOPRF({
     name: 'P384-SHA384',
     Point: p384_Point,
@@ -321,7 +320,7 @@ export const p521_hasher: H2CHasher<WeierstrassPointCons<bigint>> = /* @__PURE__
  * const output = p521_oprf.oprf.finalize(input, blind.blind, evaluated);
  * ```
  */
-export const p521_oprf: TRet<OPRF> = /* @__PURE__ */ (() =>
+export const p521_oprf: OPRF = /* @__PURE__ */ (() =>
   createOPRF({
     name: 'P521-SHA512',
     Point: p521_Point,

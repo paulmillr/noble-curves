@@ -21,8 +21,6 @@ import {
   notImplemented,
   _getOwnOption,
   validateObject,
-  type TArg,
-  type TRet,
 } from '../utils.ts';
 import { validatePointCons } from './curve.ts';
 import * as mod from './modular.ts';
@@ -136,7 +134,7 @@ export type Fp12Bls = mod.IField<Fp12> & {
 };
 
 function calcFrobeniusCoefficients<T>(
-  Fp: TArg<mod.IField<T>>,
+  Fp: mod.IField<T>,
   nonResidue: T,
   modulus: bigint,
   degree: number,
@@ -206,9 +204,9 @@ export const __TEST: { calcFrobeniusCoefficients: typeof calcFrobeniusCoefficien
  * ```
  */
 export function psiFrobenius(
-  Fp: TArg<mod.IField<Fp>>,
-  Fp2: TArg<Fp2Bls>,
-  base: TArg<Fp2>
+  Fp: mod.IField<Fp>,
+  Fp2: Fp2Bls,
+  base: Fp2
 ): {
   psi: (x: Fp2, y: Fp2) => [Fp2, Fp2];
   psi2: (x: Fp2, y: Fp2) => [Fp2, Fp2];
@@ -539,7 +537,7 @@ class _Field2 implements mod.IField<Fp2> {
       c1: Fp.fromBytes(b.subarray(Fp.BYTES)),
     });
   }
-  toBytes({ c0, c1 }: Fp2): Uint8Array {
+  toBytes({ c0, c1 }: Fp2): Uint8Array<ArrayBuffer> {
     return concatBytes(this.Fp.toBytes(c0), this.Fp.toBytes(c1));
   }
   cmov({ c0, c1 }: Fp2, { c0: r0, c1: r1 }: Fp2, c: boolean) {
@@ -766,7 +764,7 @@ class _Field6 implements Fp6Bls {
       c2: Fp2.fromBytes(b.subarray(2 * B2)),
     });
   }
-  toBytes({ c0, c1, c2 }: Fp6): Uint8Array {
+  toBytes({ c0, c1, c2 }: Fp6): Uint8Array<ArrayBuffer> {
     const { Fp2 } = this;
     return concatBytes(Fp2.toBytes(c0), Fp2.toBytes(c1), Fp2.toBytes(c2));
   }
@@ -1014,7 +1012,7 @@ class _Field12 implements Fp12Bls {
       c1: Fp6.fromBytes(b.subarray(Fp6.BYTES)),
     });
   }
-  toBytes({ c0, c1 }: Fp12): Uint8Array {
+  toBytes({ c0, c1 }: Fp12): Uint8Array<ArrayBuffer> {
     const { Fp6 } = this;
     return concatBytes(Fp6.toBytes(c0), Fp6.toBytes(c1));
   }
@@ -1135,12 +1133,12 @@ const _FROBENIUS_COEFFICIENTS_12 = new WeakMap<_Field12, readonly Fp2[]>();
  * const fp12 = fields.Fp12.ONE;
  * ```
  */
-export function tower12(opts: TArg<Tower12Opts>): TRet<{
+export function tower12(opts: Tower12Opts): {
   Fp: Readonly<mod.IField<bigint> & Required<Pick<mod.IField<bigint>, 'isOdd'>>>;
   Fp2: Fp2Bls;
   Fp6: Fp6Bls;
   Fp12: Fp12Bls;
-}> {
+} {
   validateObject(
     opts,
     {
@@ -1163,10 +1161,5 @@ export function tower12(opts: TArg<Tower12Opts>): TRet<{
   const Fp2 = new _Field2(Fp, opts);
   const Fp6 = new _Field6(Fp2);
   const Fp12 = new _Field12(Fp6, opts);
-  return { Fp, Fp2, Fp6, Fp12 } as TRet<{
-    Fp: Readonly<mod.IField<bigint> & Required<Pick<mod.IField<bigint>, 'isOdd'>>>;
-    Fp2: Fp2Bls;
-    Fp6: Fp6Bls;
-    Fp12: Fp12Bls;
-  }>;
+  return { Fp, Fp2, Fp6, Fp12 };
 }

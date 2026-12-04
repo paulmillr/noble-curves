@@ -41,15 +41,7 @@ There seems no reasonable way to check for availability, other than actually cal
  * @module
  */
 /*! noble-curves - MIT License (c) 2022 Paul Miller (paulmillr.com) */
-import {
-  _getOwnOption,
-  abytes,
-  copyBytes,
-  isBytes,
-  validateObject,
-  type TArg,
-  type TRet,
-} from './utils.ts';
+import { _getOwnOption, abytes, copyBytes, isBytes, validateObject } from './utils.ts';
 
 /** Raw type */
 const TYPE_RAW = 'raw';
@@ -79,20 +71,22 @@ function getSubtle(): any {
 function createKeygenA(
   randomSecretKey: any,
   getPublicKey: any
-): TRet<(seed?: Uint8Array) => Promise<{ secretKey: Uint8Array; publicKey: Uint8Array }>> {
+): (
+  seed?: Uint8Array
+) => Promise<{ secretKey: Uint8Array<ArrayBuffer>; publicKey: Uint8Array<ArrayBuffer> }> {
   // Runtime accepts an accidental `keygen(seed)` argument for parity with other wrappers, but the
   // seed is intentionally ignored because WebCrypto keygen here always goes through fresh keygen.
-  return async function keygenA(_seed?: TArg<Uint8Array>) {
-    const secretKey = (await randomSecretKey()) as TRet<Uint8Array>;
-    return { secretKey, publicKey: (await getPublicKey(secretKey)) as TRet<Uint8Array> };
+  return async function keygenA(_seed?: Uint8Array) {
+    const secretKey = (await randomSecretKey()) as Uint8Array<ArrayBuffer>;
+    return { secretKey, publicKey: (await getPublicKey(secretKey)) as Uint8Array<ArrayBuffer> };
   };
 }
 
 // Internal helper only: strict hex parser for the local hardcoded PKCS8 header constants.
-function hexToBytesLocal(hex: string): TRet<Uint8Array> {
+function hexToBytesLocal(hex: string): Uint8Array<ArrayBuffer> {
   const pairs = hex.match(/[0-9a-f]{2}/gi);
   if (!pairs || pairs.length * 2 !== hex.length) throw new Error('invalid hex');
-  return Uint8Array.from(pairs, (b) => Number.parseInt(b, 16)) as TRet<Uint8Array>;
+  return Uint8Array.from(pairs, (b) => Number.parseInt(b, 16));
 }
 
 export const __TEST: { hexToBytesLocal: typeof hexToBytesLocal } = /* @__PURE__ */ Object.freeze({
@@ -127,13 +121,13 @@ type Algo = 'Ed25519' | 'Ed448' | 'X25519' | 'X448' | { name: string; namedCurve
 type SigAlgo = string | { name: string; hash?: { name: string } };
 
 type KeyUtils = {
-  import(key: TArg<Key>, format?: WebCryptoFormat): Promise<CryptoKey>;
-  export(key: CryptoKey, format?: WebCryptoFormat): TRet<Promise<Key>>;
+  import(key: Key, format?: WebCryptoFormat): Promise<CryptoKey>;
+  export(key: CryptoKey, format?: WebCryptoFormat): Promise<JsonWebKey | Uint8Array<ArrayBuffer>>;
   convert(
-    key: TArg<Key>,
+    key: Key,
     inFormat?: WebCryptoFormat,
     outFormat?: WebCryptoFormat
-  ): TRet<Promise<Key>>;
+  ): Promise<JsonWebKey | Uint8Array<ArrayBuffer>>;
 };
 
 function decodeJwkScalar(value: string, keyLen: number): Uint8Array {
@@ -184,33 +178,34 @@ function createKeyUtils(
   const secUsage: KeyUsage[] = derive ? ['deriveBits'] : ['sign'];
   const pubUsage: KeyUsage[] = derive ? [] : ['verify'];
   // Return Uint8Array instead of ArrayBuffer
-  const arrBufToU8 = (res: TArg<Key>, format: WebCryptoFormat): TRet<Key> =>
-    (format === TYPE_JWK
-      ? (res as JsonWebKey)
-      : new Uint8Array(res as unknown as ArrayBuffer)) as TRet<Key>;
+  const arrBufToU8 = (res: Key, format: WebCryptoFormat): JsonWebKey | Uint8Array<ArrayBuffer> =>
+    format === TYPE_JWK ? (res as JsonWebKey) : new Uint8Array(res as unknown as ArrayBuffer);
   const pub: KeyUtils = {
-    async import(key: TArg<Key>, format: WebCryptoFormat): Promise<CryptoKey> {
+    async import(key: Key, format: WebCryptoFormat): Promise<CryptoKey> {
       // For sign/verify wrappers we pass caller-provided JWK metadata through unchanged and let
       // WebCrypto enforce mismatched `key_ops` / extractability instead of normalizing it here.
       const keyi: CryptoKey = await getSubtle().importKey(format, key, algo, true, pubUsage);
       assertType('public', keyi);
       return keyi;
     },
-    async export(key: CryptoKey, format: WebCryptoFormat): Promise<TRet<Key>> {
+    async export(
+      key: CryptoKey,
+      format: WebCryptoFormat
+    ): Promise<JsonWebKey | Uint8Array<ArrayBuffer>> {
       assertType('public', key);
       const keyi = await getSubtle().exportKey(format, key);
       return arrBufToU8(keyi, format);
     },
     async convert(
-      key: TArg<Key>,
+      key: Key,
       inFormat: WebCryptoFormat,
       outFormat: WebCryptoFormat
-    ): Promise<TRet<Key>> {
+    ): Promise<JsonWebKey | Uint8Array<ArrayBuffer>> {
       return pub.export(await pub.import(key, inFormat), outFormat);
     },
   };
   const priv: KeyUtils = {
-    async import(key: TArg<Key>, format: WebCryptoFormat): Promise<CryptoKey> {
+    async import(key: Key, format: WebCryptoFormat): Promise<CryptoKey> {
       const crypto = getSubtle();
       let keyi: CryptoKey;
       if (format === TYPE_RAW) {
@@ -235,30 +230,33 @@ function createKeyUtils(
       assertType('private', keyi);
       return keyi;
     },
-    async export(key: CryptoKey, format: WebCryptoFormat): Promise<TRet<Key>> {
+    async export(
+      key: CryptoKey,
+      format: WebCryptoFormat
+    ): Promise<JsonWebKey | Uint8Array<ArrayBuffer>> {
       const crypto = getSubtle();
       assertType('private', key);
       if (format === TYPE_RAW) {
         // scure-base base64urlnopad could have been used, but we can't add more deps.
         // pkcs8 would be even more fragile
         const jwk = await crypto.exportKey(TYPE_JWK, key);
-        return decodeJwkScalar(jwk.d, keyLen) as TRet<Key>;
+        return decodeJwkScalar(jwk.d, keyLen) as JsonWebKey | Uint8Array<ArrayBuffer>;
       }
       const keyi = await crypto.exportKey(format, key);
       return arrBufToU8(keyi, format);
     },
     async convert(
-      key: TArg<Key>,
+      key: Key,
       inFormat: WebCryptoFormat,
       outFormat: WebCryptoFormat
-    ): Promise<TRet<Key>> {
+    ): Promise<JsonWebKey | Uint8Array<ArrayBuffer>> {
       return priv.export(await priv.import(key, inFormat), outFormat);
     },
   };
   async function getPublicKey(
-    secretKey: TArg<Key>,
-    opts: TArg<WebCryptoOpts> = {}
-  ): Promise<TRet<Key>> {
+    secretKey: Key,
+    opts: WebCryptoOpts = {}
+  ): Promise<JsonWebKey | Uint8Array<ArrayBuffer>> {
     validateObject(opts, {}, { formatSec: 'string', formatPub: 'string' }, 'opts');
     const fsec = _getOwnOption(opts, 'formatSec') ?? dfsec;
     const fpub = _getOwnOption(opts, 'formatPub') ?? dfpub;
@@ -287,10 +285,12 @@ function createKeyUtils(
     } else jwk = (await priv.convert(secretKey, fsec, TYPE_JWK)) as JsonWebKey;
     delete jwk.d;
     jwk.key_ops = pubUsage.slice();
-    if (fpub === TYPE_JWK) return jwk as TRet<Key>;
+    if (fpub === TYPE_JWK) return jwk;
     return pub.convert(jwk, TYPE_JWK, fpub);
   }
-  async function randomSecretKey(format: WebCryptoFormat = dfsec): Promise<TRet<Key>> {
+  async function randomSecretKey(
+    format: WebCryptoFormat = dfsec
+  ): Promise<JsonWebKey | Uint8Array<ArrayBuffer>> {
     const keyPair = await getSubtle().generateKey(algo, true, secUsage);
     return priv.export(keyPair.privateKey, format);
   }
@@ -337,29 +337,29 @@ function createSigner(
   keys: ReturnType<typeof createKeyUtils>,
   algo: SigAlgo,
   sigLen: number
-): TRet<WebCryptoSigner> {
+): WebCryptoSigner {
   return {
     // Historical param name: wrappers pass message bytes here, while WebCrypto performs the
     // algorithm-specific hashing itself for ECDSA. We also return provider signatures verbatim:
     // this wrapper is intentionally "raw WebCrypto", so it does not parse scalars or normalize
     // high-S ECDSA outputs into software noble's low-S convention.
     async sign(
-      msgHash: TArg<Uint8Array>,
-      secretKey: TArg<Key>,
-      opts: TArg<WebCryptoOpts> = {}
-    ): Promise<TRet<Uint8Array>> {
+      msgHash: Uint8Array,
+      secretKey: Key,
+      opts: WebCryptoOpts = {}
+    ): Promise<Uint8Array<ArrayBuffer>> {
       validateObject(opts, {}, { formatSec: 'string', formatPub: 'string' }, 'opts');
       // Snapshot before the first await so a writable alias cannot replace the message.
       const message = copyBytes(abytes(msgHash, undefined, 'message'));
       const key = await keys.priv.import(secretKey, _getOwnOption(opts, 'formatSec') ?? dfsec);
       const sig = await getSubtle().sign(algo, key, message);
-      return new Uint8Array(sig) as TRet<Uint8Array>;
+      return new Uint8Array(sig);
     },
     async verify(
-      signature: TArg<Uint8Array>,
-      msgHash: TArg<Uint8Array>,
-      publicKey: TArg<Key>,
-      opts: TArg<WebCryptoOpts> = {}
+      signature: Uint8Array,
+      msgHash: Uint8Array,
+      publicKey: Key,
+      opts: WebCryptoOpts = {}
     ): Promise<boolean> {
       validateObject(opts, {}, { formatSec: 'string', formatPub: 'string' }, 'opts');
       // Snapshot both deferred byte inputs before awaiting key import.
@@ -376,21 +376,21 @@ function createECDH(
   keys: ReturnType<typeof createKeyUtils>,
   algo: Algo,
   keyLen: number
-): TRet<WebCryptoECDH> {
+): WebCryptoECDH {
   return {
     // Runtime accepts the alternate key formats supported by `keys.import(...)`; the public type is
     // still narrower than that accepted surface.
     async getSharedSecret(
-      secretKeyA: TArg<Uint8Array>,
-      publicKeyB: TArg<Uint8Array>,
-      opts: TArg<WebCryptoOpts> = {}
-    ): Promise<TRet<Uint8Array>> {
+      secretKeyA: Uint8Array,
+      publicKeyB: Uint8Array,
+      opts: WebCryptoOpts = {}
+    ): Promise<Uint8Array<ArrayBuffer>> {
       validateObject(opts, {}, { formatSec: 'string', formatPub: 'string' }, 'opts');
       // Snapshot every deferred input before importing the local key: that import awaits before the
       // peer and public-key format are consumed.
       const formatSec = _getOwnOption(opts, 'formatSec') ?? dfsec;
       const formatPub = _getOwnOption(opts, 'formatPub') ?? dfpub;
-      const peer: TArg<Key> = isBytes(publicKeyB)
+      const peer: Key = isBytes(publicKeyB)
         ? copyBytes(abytes(publicKeyB, undefined, 'publicKey'))
         : copyJwk(publicKeyB as JsonWebKey);
       const secKey = await keys.priv.import(secretKeyA, formatSec);
@@ -400,7 +400,7 @@ function createECDH(
         secKey,
         8 * keyLen
       );
-      return new Uint8Array(shared) as TRet<Uint8Array>;
+      return new Uint8Array(shared);
     },
   };
 }
@@ -408,20 +408,20 @@ function createECDH(
 type WebCryptoBaseCurve = {
   name: string;
   isSupported(): Promise<boolean>;
-  keygen(): TRet<Promise<{ secretKey: Uint8Array; publicKey: Uint8Array }>>;
-  getPublicKey(secretKey: TArg<Key>, opts?: TArg<WebCryptoOpts>): TRet<Promise<Key>>;
+  keygen(): Promise<{ secretKey: Uint8Array<ArrayBuffer>; publicKey: Uint8Array<ArrayBuffer> }>;
+  getPublicKey(secretKey: Key, opts?: WebCryptoOpts): Promise<JsonWebKey | Uint8Array<ArrayBuffer>>;
   utils: {
-    randomSecretKey: (format?: WebCryptoFormat) => TRet<Promise<Key>>;
+    randomSecretKey: (format?: WebCryptoFormat) => Promise<JsonWebKey | Uint8Array<ArrayBuffer>>;
     convertSecretKey: (
-      key: TArg<Key>,
+      key: Key,
       inFormat?: WebCryptoFormat,
       outFormat?: WebCryptoFormat
-    ) => TRet<Promise<Key>>;
+    ) => Promise<JsonWebKey | Uint8Array<ArrayBuffer>>;
     convertPublicKey: (
-      key: TArg<Key>,
+      key: Key,
       inFormat?: WebCryptoFormat,
       outFormat?: WebCryptoFormat
-    ) => TRet<Promise<Key>>;
+    ) => Promise<JsonWebKey | Uint8Array<ArrayBuffer>>;
   };
 };
 
@@ -435,11 +435,7 @@ export type WebCryptoSigner = {
    * @param opts - Optional key-format overrides. See {@link WebCryptoOpts}.
    * @returns Signature bytes.
    */
-  sign(
-    message: TArg<Uint8Array>,
-    secretKey: TArg<Key>,
-    opts?: TArg<WebCryptoOpts>
-  ): TRet<Promise<Uint8Array>>;
+  sign(message: Uint8Array, secretKey: Key, opts?: WebCryptoOpts): Promise<Uint8Array<ArrayBuffer>>;
   /**
    * Verify one signature with a WebCrypto-backed public key.
    * @param signature - Signature bytes.
@@ -451,10 +447,10 @@ export type WebCryptoSigner = {
    * @throws On wrong signature length. {@link RangeError}
    */
   verify(
-    signature: TArg<Uint8Array>,
-    message: TArg<Uint8Array>,
-    publicKey: TArg<Key>,
-    opts?: TArg<WebCryptoOpts>
+    signature: Uint8Array,
+    message: Uint8Array,
+    publicKey: Key,
+    opts?: WebCryptoOpts
   ): Promise<boolean>;
 };
 /** WebCrypto ECDH interface for shared-secret derivation. */
@@ -470,10 +466,10 @@ export type WebCryptoECDH = {
    * @returns Shared secret bytes.
    */
   getSharedSecret(
-    secA: TArg<Uint8Array>,
-    pubB: TArg<Uint8Array>,
-    opts?: TArg<WebCryptoOpts>
-  ): TRet<Promise<Uint8Array>>;
+    secA: Uint8Array,
+    pubB: Uint8Array,
+    opts?: WebCryptoOpts
+  ): Promise<Uint8Array<ArrayBuffer>>;
 };
 /** WebCrypto ECDSA interface with keygen, signing, and ECDH helpers. */
 export type WebCryptoECDSA = WebCryptoBaseCurve & WebCryptoSigner & WebCryptoECDH;
@@ -487,7 +483,7 @@ function wrapECDSA(
   hash: string,
   keyLen: number,
   pkcs8header: string
-): TRet<WebCryptoECDSA> {
+): WebCryptoECDSA {
   const ECDH_ALGO = { name: 'ECDH', namedCurve: curve };
   const keysEcdh = createKeyUtils(ECDH_ALGO, true, keyLen, pkcs8header);
   const keys = createKeyUtils(
@@ -509,10 +505,10 @@ function wrapECDSA(
     utils: Object.freeze({
       ...keys.utils,
       async convertSecretKey(
-        key: TArg<Key>,
+        key: Key,
         inFormat?: WebCryptoFormat,
         outFormat?: WebCryptoFormat
-      ): Promise<TRet<Key>> {
+      ): Promise<JsonWebKey | Uint8Array<ArrayBuffer>> {
         const jwk = inFormat === TYPE_JWK ? (key as JsonWebKey) : undefined;
         const isObj = jwk && typeof jwk === 'object';
         const keyOps = isObj ? _getOwnOption(jwk, 'key_ops') : undefined;
@@ -534,7 +530,7 @@ function wrapEdDSA(
   curve: 'Ed25519' | 'Ed448',
   keyLen: number,
   pkcs8header: string
-): TRet<WebCryptoEdDSA> {
+): WebCryptoEdDSA {
   const keys = createKeyUtils(curve, false, keyLen, pkcs8header);
   return Object.freeze({
     name: curve,
@@ -552,7 +548,7 @@ function wrapMontgomery(
   curve: 'X25519' | 'X448',
   keyLen: number,
   pkcs8header: string
-): TRet<WebCryptoMontgomery> {
+): WebCryptoMontgomery {
   const keys = createKeyUtils(curve, true, keyLen, pkcs8header);
   return Object.freeze({
     name: curve,
@@ -583,7 +579,7 @@ function wrapMontgomery(
  * }
  * ```
  */
-export const p256: TRet<WebCryptoECDSA> = /* @__PURE__ */ wrapECDSA(
+export const p256: WebCryptoECDSA = /* @__PURE__ */ wrapECDSA(
   'P-256',
   'SHA-256',
   32,
@@ -605,7 +601,7 @@ export const p256: TRet<WebCryptoECDSA> = /* @__PURE__ */ wrapECDSA(
  * }
  * ```
  */
-export const p384: TRet<WebCryptoECDSA> = /* @__PURE__ */ wrapECDSA(
+export const p384: WebCryptoECDSA = /* @__PURE__ */ wrapECDSA(
   'P-384',
   'SHA-384',
   48,
@@ -627,7 +623,7 @@ export const p384: TRet<WebCryptoECDSA> = /* @__PURE__ */ wrapECDSA(
  * }
  * ```
  */
-export const p521: TRet<WebCryptoECDSA> = /* @__PURE__ */ wrapECDSA(
+export const p521: WebCryptoECDSA = /* @__PURE__ */ wrapECDSA(
   'P-521',
   'SHA-512',
   66,
@@ -649,7 +645,7 @@ export const p521: TRet<WebCryptoECDSA> = /* @__PURE__ */ wrapECDSA(
  * }
  * ```
  */
-export const ed25519: TRet<WebCryptoEdDSA> = /* @__PURE__ */ wrapEdDSA(
+export const ed25519: WebCryptoEdDSA = /* @__PURE__ */ wrapEdDSA(
   'Ed25519',
   32,
   '302e020100300506032b657004220420'
@@ -670,7 +666,7 @@ export const ed25519: TRet<WebCryptoEdDSA> = /* @__PURE__ */ wrapEdDSA(
  * }
  * ```
  */
-export const ed448: TRet<WebCryptoEdDSA> = /* @__PURE__ */ wrapEdDSA(
+export const ed448: WebCryptoEdDSA = /* @__PURE__ */ wrapEdDSA(
   'Ed448',
   57,
   '3047020100300506032b6571043b0439'
@@ -691,7 +687,7 @@ export const ed448: TRet<WebCryptoEdDSA> = /* @__PURE__ */ wrapEdDSA(
  * }
  * ```
  */
-export const x25519: TRet<WebCryptoMontgomery> = /* @__PURE__ */ wrapMontgomery(
+export const x25519: WebCryptoMontgomery = /* @__PURE__ */ wrapMontgomery(
   'X25519',
   32,
   '302e020100300506032b656e04220420'
@@ -712,7 +708,7 @@ export const x25519: TRet<WebCryptoMontgomery> = /* @__PURE__ */ wrapMontgomery(
  * }
  * ```
  */
-export const x448: TRet<WebCryptoMontgomery> = /* @__PURE__ */ wrapMontgomery(
+export const x448: WebCryptoMontgomery = /* @__PURE__ */ wrapMontgomery(
   'X448',
   56,
   '3046020100300506032b656f043a0438'

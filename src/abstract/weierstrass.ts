@@ -45,8 +45,6 @@ import {
   type CHash,
   type HmacFn,
   type Signer,
-  type TArg,
-  type TRet,
 } from '../utils.ts';
 import {
   createCurveFields,
@@ -263,7 +261,7 @@ export interface WeierstrassPoint<T> extends CurvePoint<T, WeierstrassPoint<T>> 
    * @param isCompressed - Whether to use the compressed form.
    * @returns Encoded point bytes.
    */
-  toBytes(isCompressed?: boolean): TRet<Uint8Array>;
+  toBytes(isCompressed?: boolean): Uint8Array<ArrayBuffer>;
   /**
    * Encode the point into compressed or uncompressed SEC1 hex.
    * @param isCompressed - Whether to use the compressed form.
@@ -345,19 +343,19 @@ export type WeierstrassExtraOpts<T> = Partial<{
   /** Optional GLV endomorphism data. */
   endo: EndomorphismOpts;
   /** RNG override used for scalar blinding. */
-  randomBytes: (bytesLength?: number) => TRet<Uint8Array>;
+  randomBytes: (bytesLength?: number) => Uint8Array;
   /** Optional torsion-check override. */
   isTorsionFree: (c: WeierstrassPointCons<T>, point: WeierstrassPoint<T>) => boolean;
   /** Optional cofactor-clearing override. */
   clearCofactor: (c: WeierstrassPointCons<T>, point: WeierstrassPoint<T>) => WeierstrassPoint<T>;
   /** Optional custom point decoder. */
-  fromBytes: (bytes: TArg<Uint8Array>) => AffinePoint<T>;
+  fromBytes: (bytes: Uint8Array) => AffinePoint<T>;
   /** Optional custom point encoder. */
   toBytes: (
     c: WeierstrassPointCons<T>,
     point: WeierstrassPoint<T>,
     isCompressed: boolean
-  ) => TRet<Uint8Array>;
+  ) => Uint8Array<ArrayBuffer>;
 }>;
 
 /**
@@ -378,11 +376,11 @@ export type ECDSAOpts = Partial<{
   /** HMAC implementation used by RFC6979 DRBG. */
   hmac: HmacFn;
   /** RNG override used by helper constructors. */
-  randomBytes: (bytesLength?: number) => TRet<Uint8Array>;
+  randomBytes: (bytesLength?: number) => Uint8Array;
   /** Hash-to-integer conversion override. */
-  bits2int: (bytes: TArg<Uint8Array>) => bigint;
+  bits2int: (bytes: Uint8Array) => bigint;
   /** Hash-to-integer-mod-n conversion override. Returns a canonical scalar in `[0..Fn.ORDER-1]`. */
-  bits2int_modN: (bytes: TArg<Uint8Array>) => bigint;
+  bits2int_modN: (bytes: Uint8Array) => bigint;
 }>;
 
 /** Elliptic Curve Diffie-Hellman helper namespace. */
@@ -392,14 +390,17 @@ export interface ECDH {
    * @param seed - Optional seed material.
    * @returns Secret/public key pair.
    */
-  keygen: (seed?: TArg<Uint8Array>) => { secretKey: TRet<Uint8Array>; publicKey: TRet<Uint8Array> };
+  keygen: (seed?: Uint8Array) => {
+    secretKey: Uint8Array<ArrayBuffer>;
+    publicKey: Uint8Array<ArrayBuffer>;
+  };
   /**
    * Derive the public key from a secret key.
    * @param secretKey - Secret key bytes.
    * @param isCompressed - Whether to emit compressed SEC1 bytes.
    * @returns Encoded public key.
    */
-  getPublicKey: (secretKey: TArg<Uint8Array>, isCompressed?: boolean) => TRet<Uint8Array>;
+  getPublicKey: (secretKey: Uint8Array, isCompressed?: boolean) => Uint8Array<ArrayBuffer>;
   /**
    * Compute the shared secret point from a secret key and peer public key.
    * @param secretKeyA - Local secret key bytes.
@@ -408,20 +409,20 @@ export interface ECDH {
    * @returns Encoded shared point.
    */
   getSharedSecret: (
-    secretKeyA: TArg<Uint8Array>,
-    publicKeyB: TArg<Uint8Array>,
+    secretKeyA: Uint8Array,
+    publicKeyB: Uint8Array,
     isCompressed?: boolean
-  ) => TRet<Uint8Array>;
+  ) => Uint8Array<ArrayBuffer>;
   /** Point constructor used by this ECDH instance. */
   Point: WeierstrassPointCons<bigint>;
   /** Validation and random-key helpers. */
   utils: {
     /** Check whether a secret key has the expected encoding. */
-    isValidSecretKey: (secretKey: TArg<Uint8Array>) => boolean;
+    isValidSecretKey: (secretKey: Uint8Array) => boolean;
     /** Check whether a public key decodes to a valid point. */
-    isValidPublicKey: (publicKey: TArg<Uint8Array>, isCompressed?: boolean) => boolean;
+    isValidPublicKey: (publicKey: Uint8Array, isCompressed?: boolean) => boolean;
     /** Generate a valid random secret key. */
-    randomSecretKey: (seed?: TArg<Uint8Array>) => TRet<Uint8Array>;
+    randomSecretKey: (seed?: Uint8Array) => Uint8Array<ArrayBuffer>;
   };
   /** Byte lengths for keys and signatures exposed by this curve. */
   lengths: CurveLengths;
@@ -440,10 +441,10 @@ export interface ECDSA extends ECDH {
    * @returns Encoded signature bytes.
    */
   sign: (
-    message: TArg<Uint8Array>,
-    secretKey: TArg<Uint8Array>,
-    opts?: TArg<ECDSASignOpts>
-  ) => TRet<Uint8Array>;
+    message: Uint8Array,
+    secretKey: Uint8Array,
+    opts?: ECDSASignOpts
+  ) => Uint8Array<ArrayBuffer>;
   /**
    * Verify a signature against a message and public key.
    * @param signature - Encoded signature bytes.
@@ -456,10 +457,10 @@ export interface ECDSA extends ECDH {
    * @throws On wrong signature or public-key length, or an unknown format. {@link RangeError}
    */
   verify: (
-    signature: TArg<Uint8Array>,
-    message: TArg<Uint8Array>,
-    publicKey: TArg<Uint8Array>,
-    opts?: TArg<ECDSAVerifyOpts>
+    signature: Uint8Array,
+    message: Uint8Array,
+    publicKey: Uint8Array,
+    opts?: ECDSAVerifyOpts
   ) => boolean;
   /**
    * Recover the public key encoded into a recoverable signature.
@@ -469,10 +470,10 @@ export interface ECDSA extends ECDH {
    * @returns Encoded recovered public key.
    */
   recoverPublicKey(
-    signature: TArg<Uint8Array>,
-    message: TArg<Uint8Array>,
-    opts?: TArg<ECDSARecoverOpts>
-  ): TRet<Uint8Array>;
+    signature: Uint8Array,
+    message: Uint8Array,
+    opts?: ECDSARecoverOpts
+  ): Uint8Array<ArrayBuffer>;
   /** Signature constructor and parser helpers. */
   Signature: ECDSASignatureCons;
 }
@@ -547,7 +548,7 @@ export function weierstrass<T>(
     endo = { beta, basises: basises.map((basis) => [...basis]) as EndoBasis };
   }
 
-  const lengths = getWLengths(Fp as TArg<IField<T>>, Fn);
+  const lengths = getWLengths(Fp, Fn);
 
   function assertCompressionIsSupported() {
     if (!Fp.isOdd) throw new Error('compression is not supported: Field does not have .isOdd()');
@@ -558,13 +559,13 @@ export function weierstrass<T>(
     _c: WeierstrassPointCons<T>,
     point: WeierstrassPoint<T>,
     isCompressed: boolean
-  ): TRet<Uint8Array> {
+  ): Uint8Array<ArrayBuffer> {
     // Handle infinity before toAffine(), which maps ZERO to (0, 0) silently: without this the
     // encoder would emit an all-zero byte string that decodes back as a different point. Only
     // curves that opt into infinity as a public point value get the SEC 1 byte form.
     if (point.is0()) {
       if (!allowInfinityPoint) throw new RangeError('bad point: ZERO');
-      return Uint8Array.of(0) as TRet<Uint8Array>; // SEC 1 v2.0 §2.3.3
+      return Uint8Array.of(0); // SEC 1 v2.0 §2.3.3
     }
     const { x, y } = point.toAffine();
     const bx = Fp.toBytes(x);
@@ -572,12 +573,12 @@ export function weierstrass<T>(
     if (isCompressed) {
       assertCompressionIsSupported();
       const hasEvenY = !Fp.isOdd!(y);
-      return concatBytes(pprefix(hasEvenY), bx) as TRet<Uint8Array>;
+      return concatBytes(pprefix(hasEvenY), bx);
     } else {
-      return concatBytes(Uint8Array.of(0x04), bx, Fp.toBytes(y)) as TRet<Uint8Array>;
+      return concatBytes(Uint8Array.of(0x04), bx, Fp.toBytes(y));
     }
   }
-  function pointFromBytes(bytes: TArg<Uint8Array>) {
+  function pointFromBytes(bytes: Uint8Array) {
     abytes(bytes, undefined, 'Point');
     const { publicKey: comp, publicKeyUncompressed: uncomp } = lengths; // e.g. for 32-byte: 33, 65
     const length = bytes.length;
@@ -739,7 +740,7 @@ export function weierstrass<T>(
       return new Point(x, y, Fp.ONE);
     }
 
-    static fromBytes(bytes: TArg<Uint8Array>): Point {
+    static fromBytes(bytes: Uint8Array): Point {
       const P = Point.fromAffine(decodePoint(abytes(bytes, undefined, 'point')));
       P.assertValidity();
       return P;
@@ -1020,7 +1021,7 @@ export function weierstrass<T>(
       return this.clearCofactor().is0();
     }
 
-    toBytes(isCompressed = true): TRet<Uint8Array> {
+    toBytes(isCompressed = true): Uint8Array<ArrayBuffer> {
       abool(isCompressed, 'isCompressed');
       // assertValidity() covers on-curve and subgroup membership. The encoder below repeats the
       // infinity check rather than relying on this call, so it stays correct for any caller.
@@ -1070,13 +1071,13 @@ export interface ECDSASignature {
    * @param messageHash - Hashed message bytes.
    * @returns Recovered public-key point.
    */
-  recoverPublicKey(messageHash: TArg<Uint8Array>): WeierstrassPoint<bigint>;
+  recoverPublicKey(messageHash: Uint8Array): WeierstrassPoint<bigint>;
   /**
    * Encode the signature into bytes.
    * @param format - Signature encoding to produce.
    * @returns Encoded signature bytes.
    */
-  toBytes(format?: string): TRet<Uint8Array>;
+  toBytes(format?: string): Uint8Array<ArrayBuffer>;
   /**
    * Encode the signature into hex.
    * @param format - Signature encoding to produce.
@@ -1094,7 +1095,7 @@ export type ECDSASignatureCons = {
    * @param format - Signature encoding to parse.
    * @returns Parsed signature.
    */
-  fromBytes(bytes: TArg<Uint8Array>, format?: ECDSASignatureFormat): ECDSASignature;
+  fromBytes(bytes: Uint8Array, format?: ECDSASignatureFormat): ECDSASignature;
   /**
    * Decode a signature from hex.
    * @param hex - Encoded signature hex.
@@ -1105,11 +1106,11 @@ export type ECDSASignatureCons = {
 };
 
 // Points start with byte 0x02 when y is even; otherwise 0x03
-function pprefix(hasEvenY: boolean): TRet<Uint8Array> {
-  return Uint8Array.of(hasEvenY ? 0x02 : 0x03) as TRet<Uint8Array>;
+function pprefix(hasEvenY: boolean): Uint8Array<ArrayBuffer> {
+  return Uint8Array.of(hasEvenY ? 0x02 : 0x03);
 }
 
-function getWLengths<T>(Fp: TArg<IField<T>>, Fn: TArg<IField<bigint>>) {
+function getWLengths<T>(Fp: IField<T>, Fn: IField<bigint>) {
   return {
     secretKey: Fn.BYTES,
     publicKey: 1 + Fp.BYTES,
@@ -1141,7 +1142,7 @@ function getWLengths<T>(Fp: TArg<IField<T>>, Fn: TArg<IField<bigint>>) {
  */
 export function ecdh(
   Point: WeierstrassPointCons<bigint>,
-  ecdhOpts: TArg<{ randomBytes?: (bytesLength?: number) => TRet<Uint8Array> }> = {}
+  ecdhOpts: { randomBytes?: (bytesLength?: number) => Uint8Array } = {}
 ): ECDH {
   validatePointCons(Point);
   validateObject(ecdhOpts, {}, { randomBytes: 'function' });
@@ -1153,7 +1154,7 @@ export function ecdh(
     seed: Math.max(getMinHashLength(Fn.ORDER), 16),
   });
 
-  function isValidSecretKey(secretKey: TArg<Uint8Array>) {
+  function isValidSecretKey(secretKey: Uint8Array) {
     try {
       const num = Fn.fromBytes(secretKey);
       return Fn.isValidNot0(num);
@@ -1162,7 +1163,7 @@ export function ecdh(
     }
   }
 
-  function isValidPublicKey(publicKey: TArg<Uint8Array>, isCompressed?: boolean): boolean {
+  function isValidPublicKey(publicKey: Uint8Array, isCompressed?: boolean): boolean {
     const { publicKey: comp, publicKeyUncompressed } = lengths;
     // Misuse throws; only keys that fail validation return false.
     if (isCompressed !== undefined) abool(isCompressed, 'isCompressed');
@@ -1182,9 +1183,9 @@ export function ecdh(
    * Produces cryptographically secure secret key from random of size
    * (groupLen + ceil(groupLen / 2)) with modulo bias being negligible.
    */
-  function randomSecretKey(seed?: TArg<Uint8Array>): TRet<Uint8Array> {
+  function randomSecretKey(seed?: Uint8Array): Uint8Array<ArrayBuffer> {
     seed = seed === undefined ? randomBytes_(lengths.seed) : seed;
-    return mapHashToField(abytes(seed, lengths.seed, 'seed'), Fn.ORDER) as TRet<Uint8Array>;
+    return mapHashToField(abytes(seed, lengths.seed, 'seed'), Fn.ORDER);
   }
 
   /**
@@ -1192,14 +1193,14 @@ export function ecdh(
    * @param isCompressed - whether to return compact (default), or full key
    * @returns Public key, full when isCompressed=false; short when isCompressed=true
    */
-  function getPublicKey(secretKey: TArg<Uint8Array>, isCompressed = true): TRet<Uint8Array> {
+  function getPublicKey(secretKey: Uint8Array, isCompressed = true): Uint8Array<ArrayBuffer> {
     return Point.BASE.multiply(Fn.fromBytes(secretKey)).toBytes(isCompressed);
   }
 
   /**
    * Quick and dirty check for item being public key. Does not validate hex, or being on-curve.
    */
-  function isProbPub(item: TArg<Uint8Array>): boolean | undefined {
+  function isProbPub(item: Uint8Array): boolean | undefined {
     const { secretKey, publicKey, publicKeyUncompressed } = lengths;
     const allowedLengths = (Fn as { _lengths?: readonly number[] })._lengths;
     if (!isBytes(item)) return undefined;
@@ -1224,10 +1225,10 @@ export function ecdh(
    * @returns shared point encoding
    */
   function getSharedSecret(
-    secretKeyA: TArg<Uint8Array>,
-    publicKeyB: TArg<Uint8Array>,
+    secretKeyA: Uint8Array,
+    publicKeyB: Uint8Array,
     isCompressed = true
-  ): TRet<Uint8Array> {
+  ): Uint8Array<ArrayBuffer> {
     if (isProbPub(secretKeyA) === true) throw new Error('first arg must be private key');
     if (isProbPub(publicKeyB) === false) throw new Error('second arg must be public key');
     const s = Fn.fromBytes(secretKeyA);
@@ -1277,8 +1278,8 @@ export function ecdh(
  */
 export function ecdsa(
   Point: WeierstrassPointCons<bigint>,
-  hash: TArg<CHash>,
-  ecdsaOpts: TArg<ECDSAOpts> = {}
+  hash: CHash,
+  ecdsaOpts: ECDSAOpts = {}
 ): ECDSA {
   validatePointCons(Point);
   // Custom hash / bits2int hooks are treated as pure functions over validated caller-owned bytes.
@@ -1304,7 +1305,7 @@ export function ecdsa(
   const randomBytes = opts.randomBytes === undefined ? wcRandomBytes : opts.randomBytes;
   const hmac =
     opts.hmac === undefined
-      ? (key: TArg<Uint8Array>, msg: TArg<Uint8Array>) => nobleHmac(hash_, key, msg)
+      ? (key: Uint8Array, msg: Uint8Array) => nobleHmac(hash_, key, msg)
       : (opts.hmac as HmacFn);
 
   const { Fp, Fn } = Point;
@@ -1358,7 +1359,7 @@ export function ecdsa(
     if (hasLargeRecoveryLifts)
       throw new Error('"recovered" sig type is not supported for cofactor >2 curves');
   }
-  function validateSigLength(bytes: TArg<Uint8Array>, format: ECDSASignatureFormat) {
+  function validateSigLength(bytes: Uint8Array, format: ECDSASignatureFormat) {
     validateSigFormat(format);
     const size = lengths.signature!;
     const sizer = format === 'compact' ? size : format === 'recovered' ? size + 1 : undefined;
@@ -1385,7 +1386,7 @@ export function ecdsa(
     }
 
     static fromBytes(
-      bytes: TArg<Uint8Array>,
+      bytes: Uint8Array,
       format: ECDSASignatureFormat = defaultSigOpts.format
     ): Signature {
       validateSigLength(bytes, format);
@@ -1425,7 +1426,7 @@ export function ecdsa(
 
     // Unlike the top-level helper below, this method expects a digest that has
     // already been hashed to the curve's message representative.
-    recoverPublicKey(messageHash: TArg<Uint8Array>): WeierstrassPoint<bigint> {
+    recoverPublicKey(messageHash: Uint8Array): WeierstrassPoint<bigint> {
       const { r, s } = this;
       const recovery = this.assertRecovery();
       const radj = recovery === 2 || recovery === 3 ? r + CURVE_ORDER : r;
@@ -1448,17 +1449,17 @@ export function ecdsa(
       return isBiggerThanHalfOrder(this.s);
     }
 
-    toBytes(format: ECDSASignatureFormat = defaultSigOpts.format): TRet<Uint8Array> {
+    toBytes(format: ECDSASignatureFormat = defaultSigOpts.format): Uint8Array<ArrayBuffer> {
       validateSigFormat(format);
-      if (format === 'der') return hexToBytes(DER.hexFromSig(this)) as TRet<Uint8Array>;
+      if (format === 'der') return hexToBytes(DER.hexFromSig(this));
       const { r, s } = this;
       const rb = Fn.toBytes(r);
       const sb = Fn.toBytes(s);
       if (format === 'recovered') {
         assertRecoverableCurve();
-        return concatBytes(Uint8Array.of(this.assertRecovery()), rb, sb) as TRet<Uint8Array>;
+        return concatBytes(Uint8Array.of(this.assertRecovery()), rb, sb);
       }
-      return concatBytes(rb, sb) as TRet<Uint8Array>;
+      return concatBytes(rb, sb);
     }
 
     toHex(format?: ECDSASignatureFormat) {
@@ -1473,9 +1474,9 @@ export function ecdsa(
   // FIPS 186-4 4.6 suggests the leftmost min(nBitLen, outLen) bits, which matches bits2int.
   // bits2int can produce res>N, we can do mod(res, N) since the bitLen is the same.
   // int2octets can't be used; pads small msgs with 0: unacceptatble for trunc as per RFC vectors
-  const bits2int: (bytes: TArg<Uint8Array>) => bigint =
+  const bits2int: (bytes: Uint8Array) => bigint =
     opts.bits2int === undefined
-      ? function bits2int_def(bytes: TArg<Uint8Array>): bigint {
+      ? function bits2int_def(bytes: Uint8Array): bigint {
           // Our custom check "just in case", for protection against DoS
           if (bytes.length > 8192) throw new Error('input is too large');
           // For curves with nBitLength % 8 !== 0: bits2octets(bits2octets(m)) !== bits2octets(m)
@@ -1484,26 +1485,26 @@ export function ecdsa(
           const delta = bytes.length * 8 - fnBits; // truncate to nBitLength leftmost bits
           return delta > 0 ? num >> BigInt(delta) : num;
         }
-      : (opts.bits2int as (bytes: TArg<Uint8Array>) => bigint);
-  const bits2int_modN: (bytes: TArg<Uint8Array>) => bigint =
+      : (opts.bits2int as (bytes: Uint8Array) => bigint);
+  const bits2int_modN: (bytes: Uint8Array) => bigint =
     opts.bits2int_modN === undefined
-      ? function bits2int_modN_def(bytes: TArg<Uint8Array>): bigint {
+      ? function bits2int_modN_def(bytes: Uint8Array): bigint {
           return Fn.create(bits2int(bytes)); // can't use bytesToNumberBE here
         }
-      : (opts.bits2int_modN as (bytes: TArg<Uint8Array>) => bigint);
+      : (opts.bits2int_modN as (bytes: Uint8Array) => bigint);
   const ORDER_MASK = bitMask(fnBits);
   // Pads output with zero as per spec.
   /** Converts to bytes. Checks if num in `[0..ORDER_MASK-1]` e.g.: `[0..2^256-1]`. */
-  function int2octets(num: bigint): TRet<Uint8Array> {
+  function int2octets(num: bigint): Uint8Array<ArrayBuffer> {
     aInRange('num < 2^' + fnBits, num, _0n, ORDER_MASK);
-    return Fn.toBytes(num) as TRet<Uint8Array>;
+    return Fn.toBytes(num);
   }
 
-  function validateMsgAndHash(message: TArg<Uint8Array>, prehash: boolean): TRet<Uint8Array> {
+  function validateMsgAndHash(message: Uint8Array, prehash: boolean): Uint8Array<ArrayBuffer> {
     abytes(message, undefined, 'message');
     return (
       prehash ? abytes(hash_(message), undefined, 'prehashed message') : message
-    ) as TRet<Uint8Array>;
+    ) as Uint8Array<ArrayBuffer>;
   }
 
   /**
@@ -1514,11 +1515,7 @@ export function ecdsa(
    * Warning: we cannot assume here that message has same amount of bytes as curve order,
    * this will be invalid at least for P521. Also it can be bigger for P224 + SHA256.
    */
-  function prepSig(
-    message: TArg<Uint8Array>,
-    secretKey: TArg<Uint8Array>,
-    opts: TArg<ECDSASignOpts>
-  ) {
+  function prepSig(message: Uint8Array, secretKey: Uint8Array, opts: ECDSASignOpts) {
     const { lowS, prehash, extraEntropy, format } = validateSigOpts(opts, defaultSigOpts);
     message = validateMsgAndHash(message, prehash); // RFC6979 3.2 A: h1 = H(m)
     // We can't later call bits2octets, since nested bits2int is broken for curves
@@ -1527,7 +1524,7 @@ export function ecdsa(
     const h1int = bits2int_modN(message);
     const d = Fn.fromBytes(secretKey); // validate secret key, convert to bigint
     if (!Fn.isValidNot0(d)) throw new Error('invalid private key');
-    const seedArgs: TArg<Uint8Array>[] = [int2octets(d), int2octets(h1int)];
+    const seedArgs: Uint8Array[] = [int2octets(d), int2octets(h1int)];
     // extraEntropy. RFC6979 3.6: additional k' (optional).
     if (extraEntropy !== false) {
       // K = HMAC_K(V || 0x00 || int2octets(x) || bits2octets(h1) || k')
@@ -1535,7 +1532,7 @@ export function ecdsa(
       const e = extraEntropy === true ? randomBytes(lengths.secretKey) : extraEntropy;
       seedArgs.push(abytes(e, undefined, 'extraEntropy')); // check for being bytes
     }
-    const seed = concatBytes(...seedArgs) as TRet<Uint8Array>; // Step D of RFC6979 3.2
+    const seed = concatBytes(...seedArgs); // Step D of RFC6979 3.2
     const m = h1int; // no need to call bits2int second time here, it is inside truncateHash!
     // Converts signature params into point w r/s, checks result for validity.
     // To transform k => Signature:
@@ -1548,7 +1545,7 @@ export function ecdsa(
     // random, independent of k — so its timing reveals nothing about the nonce; b also masks d in
     // the products. Without a CSPRNG (probed in ecdsa()) we fall back to Fermat inversion
     // (invertCt), whose control flow is data-independent, at ~4x the inversion cost.
-    function k2sig(kBytes: TArg<Uint8Array>): Signature | undefined {
+    function k2sig(kBytes: Uint8Array): Signature | undefined {
       // RFC 6979 Section 3.2, step 3: k = bits2int(T)
       // Important: all mod() calls here must be done over N
       const k = bits2int(kBytes); // Cannot use fields methods, since it is group element
@@ -1594,10 +1591,10 @@ export function ecdsa(
    * ```
    */
   function sign(
-    message: TArg<Uint8Array>,
-    secretKey: TArg<Uint8Array>,
-    opts: TArg<ECDSASignOpts> = {}
-  ): TRet<Uint8Array> {
+    message: Uint8Array,
+    secretKey: Uint8Array,
+    opts: ECDSASignOpts = {}
+  ): Uint8Array<ArrayBuffer> {
     const { seed, k2sig, format } = prepSig(message, secretKey, opts); // Steps A, D of RFC6979 3.2.
     const drbg = createHmacDrbg<Signature>(hash_.outputLen, Fn.BYTES, hmac);
     const sig = drbg(seed, k2sig); // Steps B, C, D, E, F, G
@@ -1638,10 +1635,10 @@ export function ecdsa(
    * ```
    */
   function verify(
-    signature: TArg<Uint8Array>,
-    message: TArg<Uint8Array>,
-    publicKey: TArg<Uint8Array>,
-    opts: TArg<ECDSAVerifyOpts> = {}
+    signature: Uint8Array,
+    message: Uint8Array,
+    publicKey: Uint8Array,
+    opts: ECDSAVerifyOpts = {}
   ): boolean {
     const { lowS, prehash, format } = validateSigOpts(opts, defaultSigOpts);
     publicKey = abytes(publicKey, undefined, 'publicKey');
@@ -1684,10 +1681,10 @@ export function ecdsa(
   }
 
   function recoverPublicKey(
-    signature: TArg<Uint8Array>,
-    message: TArg<Uint8Array>,
-    opts: TArg<ECDSARecoverOpts> = {}
-  ): TRet<Uint8Array> {
+    signature: Uint8Array,
+    message: Uint8Array,
+    opts: ECDSARecoverOpts = {}
+  ): Uint8Array<ArrayBuffer> {
     // Top-level recovery mirrors `sign()` / `verify()`: it hashes raw message
     // bytes first unless the caller passes `{ prehash: false }`.
     const { prehash } = validateSigOpts(opts, defaultSigOpts);

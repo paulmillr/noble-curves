@@ -13,8 +13,6 @@ import {
   bytesToNumberBE,
   numberToHexUnpadded,
   validateObject,
-  type TArg,
-  type TRet,
 } from '../utils.ts';
 
 const _0n = /* @__PURE__ */ BigInt(0);
@@ -59,7 +57,10 @@ export type IDER = {
      * @param data - Remaining DER bytes.
      * @returns Parsed value plus leftover bytes.
      */
-    decode(tag: number, data: TArg<Uint8Array>): TRet<{ v: Uint8Array; l: Uint8Array }>;
+    decode(
+      tag: number,
+      data: Uint8Array
+    ): { v: Uint8Array<ArrayBuffer>; l: Uint8Array<ArrayBuffer> };
   };
   // https://crypto.stackexchange.com/a/57734 Leftmost bit of first byte is 'negative' flag,
   // since we always use positive integers here. It must always be empty:
@@ -78,7 +79,7 @@ export type IDER = {
      * @param data - DER INTEGER bytes.
      * @returns Decoded bigint.
      */
-    decode(data: TArg<Uint8Array>): bigint;
+    decode(data: Uint8Array): bigint;
   };
   /**
    * Parse a DER signature into `{ r, s }`.
@@ -86,7 +87,7 @@ export type IDER = {
    * @param maxScalarBytes - Optional maximum encoded byte length of each INTEGER.
    * @returns Parsed signature components.
    */
-  toSig(bytes: TArg<Uint8Array>, maxScalarBytes?: number): { r: bigint; s: bigint };
+  toSig(bytes: Uint8Array, maxScalarBytes?: number): { r: bigint; s: bigint };
   /**
    * Encode `{ r, s }` as a DER signature.
    * @param sig - Signature components.
@@ -118,7 +119,10 @@ const _DER: IDER = {
       return t + lenLen + len + data;
     },
     // v - value, l - left bytes (unparsed)
-    decode(tag: number, data: TArg<Uint8Array>): TRet<{ v: Uint8Array; l: Uint8Array }> {
+    decode(
+      tag: number,
+      data: Uint8Array
+    ): { v: Uint8Array<ArrayBuffer>; l: Uint8Array<ArrayBuffer> } {
       const { Err: E } = _DER;
       data = abytes(data, undefined, 'DER data');
       let pos = 0;
@@ -144,7 +148,10 @@ const _DER: IDER = {
       }
       const v = data.subarray(pos, pos + length);
       if (v.length !== length) throw new E('tlv.decode: wrong value length');
-      return { v, l: data.subarray(pos + length) } as TRet<{ v: Uint8Array; l: Uint8Array }>;
+      return { v, l: data.subarray(pos + length) } as {
+        v: Uint8Array<ArrayBuffer>;
+        l: Uint8Array<ArrayBuffer>;
+      };
     },
   },
   // https://crypto.stackexchange.com/a/57734 Leftmost bit of first byte is 'negative' flag,
@@ -162,7 +169,7 @@ const _DER: IDER = {
       if (hex.length & 1) throw new E('unexpected DER parsing assertion: unpadded hex');
       return hex;
     },
-    decode(data: TArg<Uint8Array>): bigint {
+    decode(data: Uint8Array): bigint {
       const { Err: E } = _DER;
       if (data.length < 1) throw new E('invalid signature integer: empty');
       if (data[0] & 0b1000_0000) throw new E('invalid signature integer: negative');
@@ -172,7 +179,7 @@ const _DER: IDER = {
       return bytesToNumberBE(data);
     },
   },
-  toSig(bytes: TArg<Uint8Array>, maxScalarBytes?: number): { r: bigint; s: bigint } {
+  toSig(bytes: Uint8Array, maxScalarBytes?: number): { r: bigint; s: bigint } {
     // parse DER signature
     const { Err: E, _int: int, _tlv: tlv } = _DER;
     if (maxScalarBytes !== undefined) {

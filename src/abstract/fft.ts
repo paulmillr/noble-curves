@@ -3,7 +3,7 @@
  * API may change at any time. The code has not been audited. Feature requests are welcome.
  * @module
  */
-import { _getOwnOption, aarray, abool, anumber, validateObject, type TArg } from '../utils.ts';
+import { _getOwnOption, aarray, abool, anumber, validateObject } from '../utils.ts';
 import { validateField, type IField } from './modular.ts';
 
 /** Array-like coefficient storage that can be mutated in place. */
@@ -174,7 +174,7 @@ export function bitReversalPermutation<T>(values: T[]): T[] {
 }
 
 const _1n = /** @__PURE__ */ BigInt(1);
-function findGenerator(field: TArg<IField<bigint>>) {
+function findGenerator(field: IField<bigint>) {
   let G = BigInt(2);
   for (; field.eql(field.pow(G, field.ORDER >> _1n), field.ONE); G++);
   return G;
@@ -229,7 +229,7 @@ export type RootsOfUnity = {
  * const omega = roots.omega(4);
  * ```
  */
-export function rootsOfUnity(field: TArg<IField<bigint>>, generator?: bigint): RootsOfUnity {
+export function rootsOfUnity(field: IField<bigint>, generator?: bigint): RootsOfUnity {
   validateField(field);
   if (generator !== undefined && typeof generator !== 'bigint')
     throw new TypeError('"generator" expected bigint, got type=' + typeof generator);
@@ -725,21 +725,21 @@ export type PolyFn<P extends PolyStorage<T>, T> = {
  * ```
  */
 export function poly<T>(
-  field: TArg<IField<T>>,
+  field: IField<T>,
   roots: RootsOfUnity,
   create?: undefined,
   fft?: FFTMethods<T>,
   length?: number
 ): PolyFn<T[], T>;
 export function poly<T, P extends PolyStorage<T>>(
-  field: TArg<IField<T>>,
+  field: IField<T>,
   roots: RootsOfUnity,
   create: CreatePolyFn<P, T>,
   fft?: FFTMethods<T>,
   length?: number
 ): PolyFn<P, T>;
 export function poly<T, P extends PolyStorage<T>>(
-  field: TArg<IField<T>>,
+  field: IField<T>,
   roots: RootsOfUnity,
   create?: CreatePolyFn<P, T>,
   fft?: FFTMethods<T>,

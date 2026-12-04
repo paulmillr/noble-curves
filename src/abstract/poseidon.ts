@@ -7,16 +7,7 @@
  * @module
  */
 /*! noble-curves - MIT License (c) 2022 Paul Miller (paulmillr.com) */
-import {
-  _getOwnOption,
-  aarray,
-  anumber,
-  bitGet,
-  bitLen,
-  validateObject,
-  type TArg,
-  type TRet,
-} from '../utils.ts';
+import { _getOwnOption, aarray, anumber, bitGet, bitLen, validateObject } from '../utils.ts';
 import { FpInvertBatch, FpPow, validateField, type IField } from './modular.ts';
 
 // Grain LFSR (Linear-Feedback Shift Register): https://eprint.iacr.org/2009/109.pdf
@@ -61,7 +52,7 @@ export type PoseidonBasicOpts = {
   isSboxInverse?: boolean;
 };
 
-function assertValidPosOpts(opts: TArg<PoseidonBasicOpts>) {
+function assertValidPosOpts(opts: PoseidonBasicOpts) {
   validateObject(opts as any, {}, {}, 'opts');
   const Fp = _getOwnOption(opts, 'Fp');
   validateField(Fp);
@@ -85,7 +76,7 @@ function assertValidPosOpts(opts: TArg<PoseidonBasicOpts>) {
   if (roundsFull & 1) throw new Error('roundsFull is not even' + roundsFull);
 }
 
-function poseidonGrain(opts: TArg<PoseidonBasicOpts>) {
+function poseidonGrain(opts: PoseidonBasicOpts) {
   assertValidPosOpts(opts);
   const Fp = _getOwnOption(opts, 'Fp');
   // Grain `n` is the bit length of the prime, not `Fp.BITS`: the encoded width
@@ -155,10 +146,7 @@ type PoseidonConstants = { mds: bigint[][]; roundConstants: bigint[][] };
  * const constants = grainGenConstants({ Fp, t: 2, roundsFull: 8, roundsPartial: 8 });
  * ```
  */
-export function grainGenConstants(
-  opts: TArg<PoseidonGrainOpts>,
-  skipMDS: number = 0
-): PoseidonConstants {
+export function grainGenConstants(opts: PoseidonGrainOpts, skipMDS: number = 0): PoseidonConstants {
   assertValidPosOpts(opts);
   const { t, roundsFull, roundsPartial } = opts;
   const Fp = _getOwnOption(opts, 'Fp');
@@ -215,20 +203,18 @@ export type PoseidonOpts = PoseidonBasicOpts &
  * const opts = validateOpts({ ...constants, Fp, t: 2, roundsFull: 8, roundsPartial: 8, sboxPower: 3 });
  * ```
  */
-export function validateOpts(opts: TArg<PoseidonOpts>): TRet<
-  Readonly<{
-    rounds: number;
-    sboxFn: (n: bigint) => bigint;
-    roundConstants: bigint[][];
-    mds: bigint[][];
-    Fp: IField<bigint>;
-    t: number;
-    roundsFull: number;
-    roundsPartial: number;
-    sboxPower?: number;
-    reversePartialPowIdx?: boolean; // Hack for stark
-  }>
-> {
+export function validateOpts(opts: PoseidonOpts): Readonly<{
+  rounds: number;
+  sboxFn: (n: bigint) => bigint;
+  roundConstants: bigint[][];
+  mds: bigint[][];
+  Fp: IField<bigint>;
+  t: number;
+  roundsFull: number;
+  roundsPartial: number;
+  sboxPower?: number;
+  reversePartialPowIdx?: boolean; // Hack for stark
+}> {
   // This only normalizes shapes and field membership for the provided constants;
   // it does not prove the stronger MDS/security criteria discussed in the specs.
   assertValidPosOpts(opts);
@@ -297,20 +283,7 @@ export function validateOpts(opts: TArg<PoseidonOpts>): TRet<
     sboxFn,
     roundConstants: freezeRows(roundConstants),
     mds: freezeRows(_mds),
-  }) as TRet<
-    Readonly<{
-      rounds: number;
-      sboxFn: (n: bigint) => bigint;
-      roundConstants: bigint[][];
-      mds: bigint[][];
-      Fp: IField<bigint>;
-      t: number;
-      roundsFull: number;
-      roundsPartial: number;
-      sboxPower?: number;
-      reversePartialPowIdx?: boolean;
-    }>
-  >;
+  });
 }
 
 /**
@@ -371,7 +344,7 @@ export type PoseidonFn = {
  * const state = hash([1n, 2n]);
  * ```
  */
-export function poseidon(opts: TArg<PoseidonOpts>): PoseidonFn {
+export function poseidon(opts: PoseidonOpts): PoseidonFn {
   const _opts = validateOpts(opts);
   const { Fp, mds, roundConstants, rounds: totalRounds, roundsPartial, sboxFn, t } = _opts;
   const halfRoundsFull = _opts.roundsFull / 2;
@@ -576,7 +549,7 @@ const spongeShape = (rate: number, capacity: number) => {
  * const out = sponge.squeeze(1);
  * ```
  */
-export function poseidonSponge(opts: TArg<PoseidonSpongeOpts>): TRet<() => PoseidonSponge> {
+export function poseidonSponge(opts: PoseidonSpongeOpts): () => PoseidonSponge {
   validateObject(opts as any, {}, {}, 'opts');
   const rate = _getOwnOption(opts, 'rate');
   const capacity = _getOwnOption(opts, 'capacity');
@@ -585,5 +558,5 @@ export function poseidonSponge(opts: TArg<PoseidonSpongeOpts>): TRet<() => Posei
   // poseidon(...) itself staying immutable and not carrying mutable call state.
   const hash = poseidon({ ...opts, t });
   const Fp = _getOwnOption(opts, 'Fp');
-  return (() => new PoseidonSponge(Fp, rate, capacity, hash)) as TRet<() => PoseidonSponge>;
+  return () => new PoseidonSponge(Fp, rate, capacity, hash);
 }

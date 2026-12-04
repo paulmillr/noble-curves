@@ -22,8 +22,6 @@ import {
   randomBytes as wcRandomBytes,
   type FHash,
   type Signer,
-  type TArg,
-  type TRet,
 } from '../utils.ts';
 import {
   createCurveFields,
@@ -123,7 +121,7 @@ export type EdwardsExtraOpts = Partial<{
   /** Square-root ratio helper used during point decompression. */
   uvRatio: (u: bigint, v: bigint) => { isValid: boolean; value: bigint };
   /** RNG override used for scalar blinding. */
-  randomBytes: (bytesLength?: number) => TRet<Uint8Array>;
+  randomBytes: (bytesLength?: number) => Uint8Array;
 }>;
 
 /**
@@ -138,21 +136,21 @@ export type EdwardsExtraOpts = Partial<{
  */
 export type EdDSAOpts = Partial<{
   /** Clamp or otherwise normalize secret-scalar bytes before reducing mod `n`. */
-  adjustScalarBytes: (bytes: TArg<Uint8Array>) => TRet<Uint8Array>;
+  adjustScalarBytes: (bytes: Uint8Array) => Uint8Array<ArrayBuffer>;
   /** Domain-separation helper for contexts and prehash mode. */
-  domain: (data: TArg<Uint8Array>, ctx: TArg<Uint8Array>, phflag: boolean) => TRet<Uint8Array>;
+  domain: (data: Uint8Array, ctx: Uint8Array, phflag: boolean) => Uint8Array<ArrayBuffer>;
   /** Optional hash-to-curve mapper for protocols like Ristretto hash-to-group. */
   mapToCurve: (scalar: bigint[]) => AffinePoint<bigint>;
   /** Optional conversion from this Edwards curve to a birational/isogenous Montgomery curve. */
-  toMontgomery: (point: EdwardsPoint) => TRet<Uint8Array>;
+  toMontgomery: (point: EdwardsPoint) => Uint8Array<ArrayBuffer>;
   /** Optional secret-key conversion for the same Montgomery curve as `toMontgomery`. */
-  toMontgomerySecret: (secretKey: TArg<Uint8Array>) => TRet<Uint8Array>;
+  toMontgomerySecret: (secretKey: Uint8Array) => Uint8Array<ArrayBuffer>;
   /** Optional prehash function used before signing or verifying messages. */
   prehash: FHash;
   /** Default verification decoding policy. ZIP-215 is more permissive than RFC 8032 / NIST. */
   zip215: boolean;
   /** RNG override used by helper constructors. */
-  randomBytes: (bytesLength?: number) => TRet<Uint8Array>;
+  randomBytes: (bytesLength?: number) => Uint8Array;
 }>;
 
 /**
@@ -165,13 +163,16 @@ export interface EdDSA {
    * @param seed - Optional seed material.
    * @returns Secret/public key pair.
    */
-  keygen: (seed?: TArg<Uint8Array>) => { secretKey: TRet<Uint8Array>; publicKey: TRet<Uint8Array> };
+  keygen: (seed?: Uint8Array) => {
+    secretKey: Uint8Array<ArrayBuffer>;
+    publicKey: Uint8Array<ArrayBuffer>;
+  };
   /**
    * Derive the public key from a secret key.
    * @param secretKey - Secret key bytes.
    * @returns Encoded public key.
    */
-  getPublicKey: (secretKey: TArg<Uint8Array>) => TRet<Uint8Array>;
+  getPublicKey: (secretKey: Uint8Array) => Uint8Array<ArrayBuffer>;
   /**
    * Sign a message with an EdDSA secret key.
    * @param message - Message bytes.
@@ -181,10 +182,10 @@ export interface EdDSA {
    * @returns Encoded signature bytes.
    */
   sign: (
-    message: TArg<Uint8Array>,
-    secretKey: TArg<Uint8Array>,
-    options?: TArg<{ context?: Uint8Array }>
-  ) => TRet<Uint8Array>;
+    message: Uint8Array,
+    secretKey: Uint8Array,
+    options?: { context?: Uint8Array }
+  ) => Uint8Array<ArrayBuffer>;
   /**
    * Verify a signature against a message and public key.
    * @param sig - Encoded signature bytes.
@@ -198,10 +199,10 @@ export interface EdDSA {
    * @returns Whether the signature is valid.
    */
   verify: (
-    sig: TArg<Uint8Array>,
-    message: TArg<Uint8Array>,
-    publicKey: TArg<Uint8Array>,
-    options?: TArg<{ context?: Uint8Array; zip215?: boolean }>
+    sig: Uint8Array,
+    message: Uint8Array,
+    publicKey: Uint8Array,
+    options?: { context?: Uint8Array; zip215?: boolean }
   ) => boolean;
   /** Point constructor used by this signature scheme. */
   Point: EdwardsPointCons;
@@ -211,11 +212,11 @@ export interface EdDSA {
      * Generate a valid random secret key.
      * Optional seed bytes are only length-checked and returned unchanged.
      */
-    randomSecretKey: (seed?: TArg<Uint8Array>) => TRet<Uint8Array>;
+    randomSecretKey: (seed?: Uint8Array) => Uint8Array<ArrayBuffer>;
     /** Check whether a secret key has the expected encoding. */
-    isValidSecretKey: (secretKey: TArg<Uint8Array>) => boolean;
+    isValidSecretKey: (secretKey: Uint8Array) => boolean;
     /** Check whether a public key decodes to a valid point. */
-    isValidPublicKey: (publicKey: TArg<Uint8Array>, zip215?: boolean) => boolean;
+    isValidPublicKey: (publicKey: Uint8Array, zip215?: boolean) => boolean;
 
     /**
      * Converts ed public key to x public key.
@@ -236,7 +237,7 @@ export interface EdDSA {
      * const shared = x25519.getSharedSecret(aPriv, someonesPub)
      * ```
      */
-    toMontgomery: (publicKey: TArg<Uint8Array>) => TRet<Uint8Array>;
+    toMontgomery: (publicKey: Uint8Array) => Uint8Array<ArrayBuffer>;
     /**
      * Converts ed secret key to x secret key.
      * Throws when the Edwards curve has no supported Montgomery conversion.
@@ -250,14 +251,14 @@ export interface EdDSA {
      * const shared = x25519.getSharedSecret(aPriv, someonesPub)
      * ```
      */
-    toMontgomerySecret: (secretKey: TArg<Uint8Array>) => TRet<Uint8Array>;
+    toMontgomerySecret: (secretKey: Uint8Array) => Uint8Array<ArrayBuffer>;
     /** Return the expanded private key components used by RFC8032 signing. */
-    getExtendedPublicKey: (key: TArg<Uint8Array>) => {
-      head: TRet<Uint8Array>;
-      prefix: TRet<Uint8Array>;
+    getExtendedPublicKey: (key: Uint8Array) => {
+      head: Uint8Array<ArrayBuffer>;
+      prefix: Uint8Array<ArrayBuffer>;
       scalar: bigint;
       point: EdwardsPoint;
-      pointBytes: TRet<Uint8Array>;
+      pointBytes: Uint8Array<ArrayBuffer>;
     };
   };
   /** Byte lengths for keys and signatures exposed by this scheme. */
@@ -266,7 +267,7 @@ export interface EdDSA {
 
 // Affine Edwards-equation check only; this does not prove subgroup membership, canonical
 // encoding, prime-order base-point requirements, or identity exclusion.
-function isEdValidXY(Fp: TArg<IField<bigint>>, CURVE: EdwardsOpts, x: bigint, y: bigint): boolean {
+function isEdValidXY(Fp: IField<bigint>, CURVE: EdwardsOpts, x: bigint, y: bigint): boolean {
   const x2 = Fp.sqr(x);
   const y2 = Fp.sqr(y);
   const left = Fp.add(Fp.mul(CURVE.a, x2), y2);
@@ -295,10 +296,7 @@ function isEdValidXY(Fp: TArg<IField<bigint>>, CURVE: EdwardsOpts, x: bigint, y:
  * Point.BASE.toHex();
  * ```
  */
-export function edwards(
-  params: TArg<EdwardsOpts>,
-  extraOpts: TArg<EdwardsExtraOpts> = {}
-): EdwardsPointCons {
+export function edwards(params: EdwardsOpts, extraOpts: EdwardsExtraOpts = {}): EdwardsPointCons {
   validateObject(extraOpts as any, {}, { FpFnLE: 'boolean' }, 'extraOpts');
   const opts = extraOpts as EdwardsExtraOpts;
   const validated = createCurveFields(
@@ -650,7 +648,7 @@ export function edwards(
   // } catch {
   //   throw new Error('bad curve params: generator point');
   // }
-  const normalize = (points: TArg<Point[]>) => normalizeZ(Point, points);
+  const normalize = (points: Point[]) => normalizeZ(Point, points);
   const wnaf = new ScalarMultiplier(Point, randomBytes);
   // Enable W=6 wNAF precomputes. Slows down first publicKey computation.
   // Disable for tiny toy curves, with scalar fields < 6 bits.
@@ -828,11 +826,7 @@ export abstract class PrimeEdwardsPoint<T extends PrimeEdwardsPoint<T>> implemen
  * const isValid = sigs.verify(sig, msg, publicKey);
  * ```
  */
-export function eddsa(
-  Point: EdwardsPointCons,
-  cHash: TArg<FHash>,
-  eddsaOpts: TArg<EdDSAOpts> = {}
-): EdDSA {
+export function eddsa(Point: EdwardsPointCons, cHash: FHash, eddsaOpts: EdDSAOpts = {}): EdDSA {
   validatePointCons(Point);
   if (typeof cHash !== 'function') throw new Error('"hash" function param is required');
   const hash = cHash as FHash;
@@ -871,25 +865,25 @@ export function eddsa(
   const adjustScalarBytesOpt = _getOwnOption(opts, 'adjustScalarBytes');
   const adjustScalarBytes =
     adjustScalarBytesOpt === undefined
-      ? (bytes: TArg<Uint8Array>) => bytes as TRet<Uint8Array>
+      ? (bytes: Uint8Array) => bytes as Uint8Array<ArrayBuffer>
       : adjustScalarBytesOpt;
   const domainOpt = _getOwnOption(opts, 'domain');
   const domain =
     domainOpt === undefined
-      ? (data: TArg<Uint8Array>, ctx: TArg<Uint8Array>, phflag: boolean) => {
+      ? (data: Uint8Array, ctx: Uint8Array, phflag: boolean) => {
           abool(phflag, 'phflag');
           if (ctx.length || phflag) throw new Error('Contexts/pre-hash are not supported');
-          return data as TRet<Uint8Array>;
+          return data as Uint8Array<ArrayBuffer>;
         }
       : domainOpt; // NOOP
 
   // Parse an EdDSA digest as a little-endian integer and reduce it modulo the scalar field order.
-  function modN_LE(hash: TArg<Uint8Array>): bigint {
+  function modN_LE(hash: Uint8Array): bigint {
     return Fn.create(bytesToNumberLE(hash)); // Not Fn.fromBytes: it has length limit
   }
 
   // Get the hashed private scalar per RFC8032 5.1.5
-  function getPrivateScalar(key: TArg<Uint8Array>) {
+  function getPrivateScalar(key: Uint8Array) {
     const len = lengths.secretKey;
     abytes(key, lengths.secretKey, 'secretKey');
     // Hash private key with curve's hash function to produce uniformingly random input
@@ -897,7 +891,7 @@ export function eddsa(
     const hashed = abytes(hash(key), 2 * len, 'hashedSecretKey');
     // Slice before clamping so in-place adjustors don't corrupt the prefix half.
     const head = adjustScalarBytes(hashed.slice(0, len)); // clear first half bits, produce FE
-    const prefix = hashed.slice(len, 2 * len) as TRet<Uint8Array>; // second half is called key prefix (5.1.6)
+    const prefix = hashed.slice(len, 2 * len); // second half is called key prefix (5.1.6)
     const scalar = modN_LE(head); // The actual private scalar
     return { head, prefix, scalar };
   }
@@ -905,33 +899,30 @@ export function eddsa(
   /** Convenience method that creates public key from scalar. RFC8032 5.1.5
    * Also exposes the derived scalar/prefix tuple and point form reused by sign().
    */
-  function getExtendedPublicKey(secretKey: TArg<Uint8Array>) {
+  function getExtendedPublicKey(secretKey: Uint8Array) {
     const { head, prefix, scalar } = getPrivateScalar(secretKey);
     const point = BASE.multiply(scalar); // Point on Edwards curve aka public key
-    const pointBytes = point.toBytes() as TRet<Uint8Array>;
+    const pointBytes = point.toBytes() as Uint8Array<ArrayBuffer>;
     return { head, prefix, scalar, point, pointBytes };
   }
 
   /** Calculates EdDSA pub key. RFC8032 5.1.5. */
-  function getPublicKey(secretKey: TArg<Uint8Array>): TRet<Uint8Array> {
+  function getPublicKey(secretKey: Uint8Array): Uint8Array<ArrayBuffer> {
     return getExtendedPublicKey(secretKey).pointBytes;
   }
 
   // Hash domain-separated chunks into a little-endian scalar modulo the group order.
-  function hashDomainToScalar(
-    context: TArg<Uint8Array> = Uint8Array.of(),
-    ...msgs: TArg<Uint8Array[]>
-  ) {
+  function hashDomainToScalar(context: Uint8Array = Uint8Array.of(), ...msgs: Uint8Array[]) {
     const msg = concatBytes(...msgs);
     return modN_LE(hash(domain(msg, abytes(context, undefined, 'context'), !!prehash)));
   }
 
   /** Signs message with secret key. RFC8032 5.1.6 */
   function sign(
-    msg: TArg<Uint8Array>,
-    secretKey: TArg<Uint8Array>,
-    options: TArg<{ context?: Uint8Array }> = {}
-  ): TRet<Uint8Array> {
+    msg: Uint8Array,
+    secretKey: Uint8Array,
+    options: { context?: Uint8Array } = {}
+  ): Uint8Array<ArrayBuffer> {
     validateObject(options as any, {}, {}, 'options');
     // The nonce and challenge must use the same message and context bytes.
     msg = copyBytes(abytes(msg, undefined, 'message'));
@@ -949,12 +940,12 @@ export function eddsa(
     const s = Fn.create(r + k * scalar); // S = (r + k * s) mod L
     if (!Fn.isValid(s)) throw new Error('sign failed: invalid s'); // 0 <= s < L
     const rs = concatBytes(R, Fn.toBytes(s));
-    return abytes(rs, lengths.signature, 'result') as TRet<Uint8Array>;
+    return abytes(rs, lengths.signature, 'result');
   }
 
   // Keep the shared helper strict by default: RFC 8032 / NIST-style wrappers should reject
   // non-canonical encodings unless they explicitly opt into ZIP-215's more permissive decode rules.
-  const verifyOpts: TArg<{ context?: Uint8Array; zip215?: boolean }> = {
+  const verifyOpts: { context?: Uint8Array; zip215?: boolean } = {
     zip215: _getOwnOption(opts, 'zip215'),
   };
 
@@ -963,9 +954,9 @@ export function eddsa(
    * A cofactored verification equation is checked.
    */
   function verify(
-    sig: TArg<Uint8Array>,
-    msg: TArg<Uint8Array>,
-    publicKey: TArg<Uint8Array>,
+    sig: Uint8Array,
+    msg: Uint8Array,
+    publicKey: Uint8Array,
     options = verifyOpts
   ): boolean {
     // Validate before destructuring so explicit null follows the standard options error.
@@ -1028,16 +1019,16 @@ export function eddsa(
     signature: 2 * _size,
     seed: _size,
   };
-  function randomSecretKey(seed?: TArg<Uint8Array>): TRet<Uint8Array> {
+  function randomSecretKey(seed?: Uint8Array): Uint8Array<ArrayBuffer> {
     seed = seed === undefined ? randomBytes(lengths.seed) : seed;
-    return abytes(seed, lengths.seed, 'seed') as TRet<Uint8Array>;
+    return abytes(seed, lengths.seed, 'seed') as Uint8Array<ArrayBuffer>;
   }
 
-  function isValidSecretKey(key: TArg<Uint8Array>): boolean {
+  function isValidSecretKey(key: Uint8Array): boolean {
     return isBytes(key) && key.length === lengths.secretKey;
   }
 
-  function isValidPublicKey(key: TArg<Uint8Array>, zip215?: boolean): boolean {
+  function isValidPublicKey(key: Uint8Array, zip215?: boolean): boolean {
     // Misuse throws; only keys that fail validation return false.
     if (zip215 !== undefined) abool(zip215, 'zip215');
     try {
@@ -1054,12 +1045,12 @@ export function eddsa(
     isValidSecretKey,
     isValidPublicKey,
     /** Converts an Edwards public key to a companion Montgomery public key. */
-    toMontgomery(publicKey: TArg<Uint8Array>): TRet<Uint8Array> {
+    toMontgomery(publicKey: Uint8Array): Uint8Array<ArrayBuffer> {
       if (toMontgomery === undefined)
         throw new Error('Montgomery conversion is not supported for this curve');
       return toMontgomery(Point.fromBytes(publicKey));
     },
-    toMontgomerySecret(secretKey: TArg<Uint8Array>): TRet<Uint8Array> {
+    toMontgomerySecret(secretKey: Uint8Array): Uint8Array<ArrayBuffer> {
       if (toMontgomerySecret === undefined)
         throw new Error('Montgomery conversion is not supported for this curve');
       return toMontgomerySecret(secretKey);

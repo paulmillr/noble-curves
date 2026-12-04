@@ -15,8 +15,6 @@ import {
   _getOwnOption,
   validateObject,
   type CryptoKeys,
-  type TArg,
-  type TRet,
 } from '../utils.ts';
 import { createKeygen, type CurveLengths } from './curve.ts';
 import { mod } from './modular.ts';
@@ -36,7 +34,7 @@ export type MontgomeryOpts = {
    * @param bytes - Raw secret scalar bytes.
    * @returns Adjusted scalar bytes ready for Montgomery multiplication.
    */
-  adjustScalarBytes: (bytes: TArg<Uint8Array>) => TRet<Uint8Array>;
+  adjustScalarBytes: (bytes: Uint8Array) => Uint8Array<ArrayBuffer>;
   /**
    * Invert one field element with exponentiation by `p - 2`.
    * @param x - Field element to invert.
@@ -48,7 +46,7 @@ export type MontgomeryOpts = {
    * @param bytesLength - Requested byte length.
    * @returns Random bytes.
    */
-  randomBytes?: (bytesLength?: number) => TRet<Uint8Array>;
+  randomBytes?: (bytesLength?: number) => Uint8Array;
   /**
    * Optional fast fixed-base multiplication, replacing the Montgomery ladder in
    * `scalarMultBase()` / `getPublicKey()` only. Standard implementation computes `[k]B` on the
@@ -69,13 +67,13 @@ export type MontgomeryECDH = {
    * @param u - Public Montgomery `u` coordinate.
    * @returns Shared point encoded as bytes.
    */
-  scalarMult: (scalar: TArg<Uint8Array>, u: TArg<Uint8Array>) => TRet<Uint8Array>;
+  scalarMult: (scalar: Uint8Array, u: Uint8Array) => Uint8Array<ArrayBuffer>;
   /**
    * Multiply one scalar by the curve base point.
    * @param scalar - Secret scalar bytes.
    * @returns Public key bytes.
    */
-  scalarMultBase: (scalar: TArg<Uint8Array>) => TRet<Uint8Array>;
+  scalarMultBase: (scalar: Uint8Array) => Uint8Array<ArrayBuffer>;
   /**
    * Derive a shared secret from a local secret key and peer public key.
    * @param secretKeyA - Local secret key bytes.
@@ -83,20 +81,20 @@ export type MontgomeryECDH = {
    * Rejects low-order public inputs instead of returning the all-zero shared secret.
    * @returns Shared secret bytes.
    */
-  getSharedSecret: (secretKeyA: TArg<Uint8Array>, publicKeyB: TArg<Uint8Array>) => TRet<Uint8Array>;
+  getSharedSecret: (secretKeyA: Uint8Array, publicKeyB: Uint8Array) => Uint8Array<ArrayBuffer>;
   /**
    * Derive one public key from a secret key.
    * @param secretKey - Secret key bytes.
    * @returns Public key bytes.
    */
-  getPublicKey: (secretKey: TArg<Uint8Array>) => TRet<Uint8Array>;
+  getPublicKey: (secretKey: Uint8Array) => Uint8Array<ArrayBuffer>;
   /** Utility helpers for secret-key generation. */
   utils: {
     /** Generate one random secret key with the curve's expected byte length. */
-    randomSecretKey: () => TRet<Uint8Array>;
+    randomSecretKey: () => Uint8Array<ArrayBuffer>;
   };
   /** Encoded Montgomery base point `u`. */
-  GuBytes: TRet<Uint8Array>;
+  GuBytes: Uint8Array<ArrayBuffer>;
   /** Public lengths for keys and seeds. */
   lengths: CurveLengths;
   /**
@@ -104,9 +102,9 @@ export type MontgomeryECDH = {
    * @param seed - Optional seed bytes to use instead of random generation.
    * @returns Fresh secret/public keypair.
    */
-  keygen: (seed?: TArg<Uint8Array>) => {
-    secretKey: TRet<Uint8Array>;
-    publicKey: TRet<Uint8Array>;
+  keygen: (seed?: Uint8Array) => {
+    secretKey: Uint8Array<ArrayBuffer>;
+    publicKey: Uint8Array<ArrayBuffer>;
   };
 };
 
@@ -187,7 +185,7 @@ export const __TEST: { cmask: typeof cmask; cswap: typeof cswap } = /* @__PURE__
   cswap,
 });
 
-function validateOpts(curve: TArg<MontgomeryOpts>) {
+function validateOpts(curve: MontgomeryOpts) {
   // Validate constructor config eagerly, but do not call user-provided hooks here:
   // `randomBytes` may be transcript-backed or otherwise contextual. Runtime type checks are
   // enough to fail fast on malformed configs without consuming user state.
@@ -256,7 +254,7 @@ function validateOpts(curve: TArg<MontgomeryOpts>) {
  * const publicKey = x25519.getPublicKey(new Uint8Array(32).fill(1));
  * ```
  */
-export function montgomery(curveDef: TArg<MontgomeryOpts>): TRet<MontgomeryECDH> {
+export function montgomery(curveDef: MontgomeryOpts): MontgomeryECDH {
   const CURVE = validateOpts(curveDef);
   const { P, type, adjustScalarBytes, powPminus2, randomBytes: rand } = CURVE;
   const mulBaseHook = CURVE.scalarMultBase;
@@ -283,10 +281,10 @@ export function montgomery(curveDef: TArg<MontgomeryOpts>): TRet<MontgomeryECDH>
   const maxScalar = minScalar + maxAdded + _1n; // (inclusive)
   const modP = (n: bigint) => mod(n, P);
   const GuBytes = encodeU(Gu);
-  function encodeU(u: bigint): TRet<Uint8Array> {
+  function encodeU(u: bigint): Uint8Array<ArrayBuffer> {
     return numberToBytesLE(modP(u), fieldLen);
   }
-  function decodeU(u: TArg<Uint8Array>): bigint {
+  function decodeU(u: Uint8Array): bigint {
     const _u = copyBytes(abytes(u, fieldLen, 'uCoordinate'));
     // RFC: When receiving such an array, implementations of X25519
     // (but not X448) MUST mask the most significant bit in the final byte.
@@ -297,7 +295,7 @@ export function montgomery(curveDef: TArg<MontgomeryOpts>): TRet<MontgomeryECDH>
     // - 1 through 2^448 - 1 for X448.
     return modP(bytesToNumberLE(_u));
   }
-  function decodeScalar(scalar: TArg<Uint8Array>): bigint {
+  function decodeScalar(scalar: Uint8Array): bigint {
     return bytesToNumberLE(adjustScalarBytes(copyBytes(abytes(scalar, fieldLen, 'scalar'))));
   }
   /**
@@ -323,7 +321,7 @@ export function montgomery(curveDef: TArg<MontgomeryOpts>): TRet<MontgomeryECDH>
         ]
       : [_0n, _1n, P - _1n]
   );
-  function scalarMult(scalar: TArg<Uint8Array>, u: TArg<Uint8Array>): TRet<Uint8Array> {
+  function scalarMult(scalar: Uint8Array, u: Uint8Array): Uint8Array<ArrayBuffer> {
     // Some public keys are useless, of low-order. Curve author doesn't think
     // it needs to be validated, but we do it nonetheless.
     // https://cr.yp.to/ecdh.html#validate
@@ -344,7 +342,7 @@ export function montgomery(curveDef: TArg<MontgomeryOpts>): TRet<MontgomeryECDH>
   // Computes public key from private. By doing scalar multiplication of base point.
   // With a curve-provided fixed-base hook (Edwards tables), the ladder is skipped, but the
   // contract — scalar validation, low-order rejection, encoding — stays identical.
-  function scalarMultBase(scalar: TArg<Uint8Array>): TRet<Uint8Array> {
+  function scalarMultBase(scalar: Uint8Array): Uint8Array<ArrayBuffer> {
     if (mulBaseHook === undefined) return scalarMult(scalar, GuBytes);
     const k = decodeScalar(scalar);
     aInRange('scalar', k, minScalar, maxScalar);
@@ -410,12 +408,12 @@ export function montgomery(curveDef: TArg<MontgomeryOpts>): TRet<MontgomeryECDH>
     publicKey: fieldLen,
     seed: fieldLen,
   };
-  const randomSecretKey = (seed?: TArg<Uint8Array>): TRet<Uint8Array> => {
+  const randomSecretKey = (seed?: Uint8Array): Uint8Array<ArrayBuffer> => {
     seed = seed === undefined ? randomBytes_(fieldLen) : seed;
     abytes(seed, lengths.seed, 'seed');
     // Reuse caller-supplied seed bytes verbatim; clamping is deferred until
     // decodeScalar(...) when the secret key is actually used.
-    return seed as TRet<Uint8Array>;
+    return seed as Uint8Array<ArrayBuffer>;
   };
   const utils = { randomSecretKey };
   Object.freeze(lengths);
@@ -428,7 +426,7 @@ export function montgomery(curveDef: TArg<MontgomeryOpts>): TRet<MontgomeryECDH>
     scalarMult,
     scalarMultBase,
     utils,
-    GuBytes: GuBytes.slice() as TRet<Uint8Array>,
+    GuBytes: GuBytes.slice(),
     lengths,
   }) satisfies CryptoKeys;
 }

@@ -40,7 +40,7 @@ import {
 } from './abstract/modular.ts';
 import { montgomery, type MontgomeryECDH } from './abstract/montgomery.ts';
 import { createOPRF, type OPRF } from './abstract/oprf.ts';
-import { asciiToBytes, bytesToNumberLE, equalBytes, type TArg, type TRet } from './utils.ts';
+import { asciiToBytes, bytesToNumberLE, equalBytes } from './utils.ts';
 
 // prettier-ignore
 const _0n = /* @__PURE__ */ BigInt(0), _1n = /* @__PURE__ */ BigInt(1), _2n = /* @__PURE__ */ BigInt(2), _3n = /* @__PURE__ */ BigInt(3);
@@ -85,7 +85,7 @@ function ed25519_pow_2_252_3(x: bigint) {
 }
 
 // Mutates and returns the provided 32-byte buffer in place.
-function adjustScalarBytes(bytes: TArg<Uint8Array>): TRet<Uint8Array> {
+function adjustScalarBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   // Section 5: For X25519, in order to decode 32 random bytes as an integer scalar,
   // set the three least significant bits of the first byte
   bytes[0] &= 248; // 0b1111_1000
@@ -93,7 +93,7 @@ function adjustScalarBytes(bytes: TArg<Uint8Array>): TRet<Uint8Array> {
   bytes[31] &= 127; // 0b0111_1111
   // set the second most significant bit of the last byte to 1
   bytes[31] |= 64; // 0b0100_0000
-  return bytes as TRet<Uint8Array>;
+  return bytes as Uint8Array<ArrayBuffer>;
 }
 
 // √(-1) aka √(a) aka 2^((p-1)/4)
@@ -127,31 +127,28 @@ const ed25519_Point = /* @__PURE__ */ edwards(ed25519_CURVE, { uvRatio });
 // `Fp.inv(0)` throws instead of returning `0`.
 const Fp = /* @__PURE__ */ (() => ed25519_Point.Fp)();
 
-function toMontgomery(point: EdwardsPoint): TRet<Uint8Array> {
+function toMontgomery(point: EdwardsPoint): Uint8Array<ArrayBuffer> {
   // Birational map from Ed25519 to Curve25519 / X25519:
   //   (u, v) = ((1 + y) / (1 - y), sqrt(-486664) * u / x)
   //   (x, y) = (sqrt(-486664) * u / v, (u - 1) / (u + 1))
   const { y } = point;
-  return Fp.toBytes(Fp.div(_1n + y, _1n - y)) as TRet<Uint8Array>;
+  return Fp.toBytes(Fp.div(_1n + y, _1n - y));
 }
 
-function toMontgomerySecret(secretKey: TArg<Uint8Array>): TRet<Uint8Array> {
+function toMontgomerySecret(secretKey: Uint8Array): Uint8Array<ArrayBuffer> {
   const size = ed25519_Point.Fp.BYTES;
   abytes(secretKey, size);
-  return adjustScalarBytes(sha512(secretKey.subarray(0, size))).subarray(
-    0,
-    size
-  ) as TRet<Uint8Array>;
+  return adjustScalarBytes(sha512(secretKey.subarray(0, size))).subarray(0, size);
 }
 const Fn = /* @__PURE__ */ (() => ed25519_Point.Fn)();
 
 // RFC 8032 `dom2` helper for ctx/ph variants only. Plain Ed25519 keeps the
 // empty-domain path in `ed()` and would be wrong if routed through this helper.
 function ed25519_domain(
-  data: TArg<Uint8Array>,
-  ctx: TArg<Uint8Array>,
+  data: Uint8Array,
+  ctx: Uint8Array,
   phflag: boolean
-): TRet<Uint8Array> {
+): Uint8Array<ArrayBuffer> {
   if (ctx.length > 255) throw new RangeError('Context is too big');
   if (!phflag && ctx.length === 0) throw new RangeError('Ed25519ctx context must not be empty');
   return concatBytes(
@@ -159,10 +156,10 @@ function ed25519_domain(
     new Uint8Array([phflag ? 1 : 0, ctx.length]),
     ctx,
     data
-  ) as TRet<Uint8Array>;
+  );
 }
 
-function ed(opts: TArg<EdDSAOpts>) {
+function ed(opts: EdDSAOpts) {
   // Ed25519 keeps ZIP-215 default verification semantics for consensus compatibility.
   return eddsa(
     ed25519_Point,
@@ -237,7 +234,7 @@ export const ed25519ph: EdDSA = /* @__PURE__ */ ed({ domain: ed25519_domain, pre
  * const deal = ed25519_FROST.trustedDealer({ min: 2, max: 3 }, [alice, bob, carol]);
  * ```
  */
-export const ed25519_FROST: TRet<FROST> = /* @__PURE__ */ (() =>
+export const ed25519_FROST: FROST = /* @__PURE__ */ (() =>
   createFROST({
     name: 'FROST-ED25519-SHA512-v1',
     Point: ed25519_Point,
@@ -267,7 +264,7 @@ export const ed25519_FROST: TRet<FROST> = /* @__PURE__ */ (() =>
  * const shared = x25519.getSharedSecret(alice.secretKey, bob.publicKey);
  * ```
  */
-export const x25519: TRet<MontgomeryECDH> = /* @__PURE__ */ (() => {
+export const x25519: MontgomeryECDH = /* @__PURE__ */ (() => {
   const P = ed25519_CURVE_p;
   const powPminus2 = (x: bigint): bigint => {
     // x^(p-2) aka x^(2^255-21)
@@ -435,8 +432,7 @@ const MAX_255B = /* @__PURE__ */ BigInt(
 );
 // RFC 9496 §4.3.4 MAP parser: masks bit 255 and reduces modulo p for element
 // derivation. The decode path has the opposite contract and rejects that bit.
-const bytes255ToNumberLE = (bytes: TArg<Uint8Array>) =>
-  Fp.create(bytesToNumberLE(bytes) & MAX_255B);
+const bytes255ToNumberLE = (bytes: Uint8Array) => Fp.create(bytesToNumberLE(bytes) & MAX_255B);
 
 /**
  * Computes Elligator map for Ristretto255.
@@ -511,7 +507,7 @@ class _RistrettoPoint extends PrimeEdwardsPoint<_RistrettoPoint> {
     return new _RistrettoPoint(ep);
   }
 
-  static fromBytes(bytes: TArg<Uint8Array>): _RistrettoPoint {
+  static fromBytes(bytes: Uint8Array): _RistrettoPoint {
     abytes(bytes, 32);
     const { a, d } = ed25519_CURVE;
     const s = bytes255ToNumberLE(bytes);
@@ -549,7 +545,7 @@ class _RistrettoPoint extends PrimeEdwardsPoint<_RistrettoPoint> {
    * Encodes ristretto point to Uint8Array.
    * Described in [RFC9496](https://www.rfc-editor.org/rfc/rfc9496#name-encode).
    */
-  toBytes(): TRet<Uint8Array> {
+  toBytes(): Uint8Array<ArrayBuffer> {
     let { X, Y, Z, T } = this.ep;
     const u1 = Fp.mul(Fp.add(Z, Y), Fp.sub(Z, Y)); // 1
     const u2 = Fp.mul(X, Y); // 2
@@ -572,7 +568,7 @@ class _RistrettoPoint extends PrimeEdwardsPoint<_RistrettoPoint> {
     if (Fp.isOdd!(Fp.mul(X, zInv))) Y = Fp.neg(Y); // 9
     let s = Fp.mul(Fp.subN(Z, Y), D); // 10 (check footer's note, no sqrt(-a))
     if (Fp.isOdd!(s)) s = Fp.neg(s);
-    return Fp.toBytes(s) as TRet<Uint8Array>; // 11
+    return Fp.toBytes(s); // 11
   }
 
   /**
@@ -634,7 +630,7 @@ export const ristretto255_hasher: H2CHasherBase<typeof _RistrettoPoint> =
     if we use `bytes255ToNumberLE` as os2ip
   * * current version is closest to spec.
   */
-    hashToCurve(msg: TArg<Uint8Array>, options?: TArg<H2CDSTOpts>): _RistrettoPoint {
+    hashToCurve(msg: Uint8Array, options?: H2CDSTOpts): _RistrettoPoint {
       // == 'hash_to_ristretto255'
       // Preserve explicit empty/invalid DST overrides so expand_message_xmd() can reject them.
       const DST = _getDST('ristretto255_XMD:SHA-512_R255MAP_RO_', options);
@@ -645,7 +641,7 @@ export const ristretto255_hasher: H2CHasherBase<typeof _RistrettoPoint> =
       // It is not: it is the older hash-to-curve construction.
       return ristretto255_hasher.deriveToCurve!(xmd);
     },
-    hashToScalar(msg: TArg<Uint8Array>, options?: TArg<H2CDSTOpts>) {
+    hashToScalar(msg: Uint8Array, options?: H2CDSTOpts) {
       const DST = _getDST(_DST_scalar, options);
       const xmd = expand_message_xmd(msg, DST, 64, sha512, _getAllowEmptyDST(options));
       return Fn.create(bytesToNumberLE(xmd));
@@ -659,7 +655,7 @@ export const ristretto255_hasher: H2CHasherBase<typeof _RistrettoPoint> =
      * It was later reused as a component in the newer
      * `hash_to_ristretto255` function defined in RFC 9380.
      */
-    deriveToCurve(bytes: TArg<Uint8Array>): _RistrettoPoint {
+    deriveToCurve(bytes: Uint8Array): _RistrettoPoint {
       // https://www.rfc-editor.org/rfc/rfc9496.html#name-element-derivation
       abytes(bytes, 64);
       const r1 = bytes255ToNumberLE(bytes.subarray(0, 32));
@@ -683,7 +679,7 @@ export const ristretto255_hasher: H2CHasherBase<typeof _RistrettoPoint> =
  * const output = ristretto255_oprf.oprf.finalize(input, blind.blind, evaluated);
  * ```
  */
-export const ristretto255_oprf: TRet<OPRF> = /* @__PURE__ */ (() =>
+export const ristretto255_oprf: OPRF = /* @__PURE__ */ (() =>
   createOPRF({
     name: 'ristretto255-SHA512',
     Point: _RistrettoPoint,
@@ -703,7 +699,7 @@ export const ristretto255_oprf: TRet<OPRF> = /* @__PURE__ */ (() =>
  * const deal = ristretto255_FROST.trustedDealer({ min: 2, max: 3 }, [alice, bob, carol]);
  * ```
  */
-export const ristretto255_FROST: TRet<FROST> = /* @__PURE__ */ (() =>
+export const ristretto255_FROST: FROST = /* @__PURE__ */ (() =>
   createFROST({
     name: 'FROST-RISTRETTO255-SHA512-v1',
     Point: _RistrettoPoint,

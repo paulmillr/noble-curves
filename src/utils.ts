@@ -13,17 +13,17 @@ import {
   randomBytes as randomBytes_,
 } from '@noble/hashes/utils.js';
 /**
- * Bytes API type helpers for old + new TypeScript.
+ * Bytes API type helpers. Exported for users; the library itself no longer uses them.
  *
- * TS 5.6 has `Uint8Array`, while TS 5.9+ made it generic `Uint8Array<ArrayBuffer>`.
- * We can't use specific return type, because TS 5.6 will error.
- * We can't use generic return type, because most TS 5.9 software will expect specific type.
+ * Requires TypeScript 5.7+, where typed arrays are generic: `Uint8Array<ArrayBuffer>`.
+ * Library APIs accept broad inputs (`Uint8Array`) and return specific outputs
+ * (`Uint8Array<ArrayBuffer>`), so results can be passed to e.g. WebCrypto `BufferSource`.
  *
  * Maps typed-array input leaves to broad forms.
  * These are compatibility adapters, not ownership guarantees.
  *
  * - `TArg` keeps byte inputs broad.
- * - `TRet` marks byte outputs for TS 5.6 and TS 5.9+ compatibility.
+ * - `TRet` marks byte outputs as `ArrayBuffer`-backed.
  */
 export type TypedArg<T> = T extends BigInt64Array
   ? BigInt64Array
@@ -155,7 +155,7 @@ export function aarray<T>(
  * abytes(new Uint8Array(1));
  * ```
  */
-export const abytes = <T extends TArg<Uint8Array>>(value: T, length?: number, title?: string): T =>
+export const abytes = <T extends Uint8Array>(value: T, length?: number, title?: string): T =>
   abytes_(value, length, title) as T;
 /**
  * Validates that a value is a non-negative safe integer.
@@ -293,8 +293,8 @@ export const bytesToHex: typeof bytesToHex_ = bytesToHex_;
  * concatBytes(Uint8Array.of(1), Uint8Array.of(2));
  * ```
  */
-export const concatBytes = (...arrays: TArg<Uint8Array[]>): TRet<Uint8Array> =>
-  concatBytes_(...arrays) as TRet<Uint8Array>;
+export const concatBytes = (...arrays: Uint8Array[]): Uint8Array<ArrayBuffer> =>
+  concatBytes_(...arrays);
 /**
  * Decodes lowercase or uppercase hex into bytes.
  * @param hex - Hex string to decode.
@@ -306,7 +306,7 @@ export const concatBytes = (...arrays: TArg<Uint8Array[]>): TRet<Uint8Array> =>
  * hexToBytes('0102');
  * ```
  */
-export const hexToBytes = (hex: string): TRet<Uint8Array> => hexToBytes_(hex) as TRet<Uint8Array>;
+export const hexToBytes = (hex: string): Uint8Array<ArrayBuffer> => hexToBytes_(hex);
 /**
  * Checks whether a value is a Uint8Array.
  * @param a - Value to inspect.
@@ -330,8 +330,8 @@ export const isBytes: typeof isBytes_ = isBytes_;
  * randomBytes(2);
  * ```
  */
-export const randomBytes = (bytesLength?: number): TRet<Uint8Array> =>
-  randomBytes_(bytesLength) as TRet<Uint8Array>;
+export const randomBytes = (bytesLength?: number): Uint8Array<ArrayBuffer> =>
+  randomBytes_(bytesLength);
 const _0n = /* @__PURE__ */ BigInt(0);
 const _1n = /* @__PURE__ */ BigInt(1);
 
@@ -342,7 +342,7 @@ export type CHash = {
    * @param message - Message bytes to hash.
    * @returns Digest bytes.
    */
-  (message: TArg<Uint8Array>): TRet<Uint8Array>;
+  (message: Uint8Array): Uint8Array<ArrayBuffer>;
   /** Hash block length in bytes. */
   blockLen: number;
   /** Default output length in bytes. */
@@ -358,9 +358,9 @@ export type CHash = {
   create(opts?: { dkLen?: number }): any;
 };
 /** Plain callable hash interface. */
-export type FHash = (message: TArg<Uint8Array>) => TRet<Uint8Array>;
+export type FHash = (message: Uint8Array) => Uint8Array<ArrayBuffer>;
 /** HMAC callback signature. */
-export type HmacFn = (key: TArg<Uint8Array>, message: TArg<Uint8Array>) => TRet<Uint8Array>;
+export type HmacFn = (key: Uint8Array, message: Uint8Array) => Uint8Array<ArrayBuffer>;
 // Shared error-message prefix builder. Only called on throw paths, so assert
 // success paths never pay for the string concatenation.
 const atitle = (title: string): string => (title ? `"${title}" ` : '');
@@ -478,7 +478,7 @@ export function hexToNumber(hex: string): bigint {
  * bytesToNumberBE(Uint8Array.of(1, 0));
  * ```
  */
-export function bytesToNumberBE(bytes: TArg<Uint8Array>): bigint {
+export function bytesToNumberBE(bytes: Uint8Array): bigint {
   return hexToNumber(bytesToHex_(bytes));
 }
 /**
@@ -493,7 +493,7 @@ export function bytesToNumberBE(bytes: TArg<Uint8Array>): bigint {
  * bytesToNumberLE(Uint8Array.of(1, 0));
  * ```
  */
-export function bytesToNumberLE(bytes: TArg<Uint8Array>): bigint {
+export function bytesToNumberLE(bytes: Uint8Array): bigint {
   return hexToNumber(bytesToHex_(copyBytes(abytes_(bytes)).reverse()));
 }
 
@@ -511,7 +511,7 @@ export function bytesToNumberLE(bytes: TArg<Uint8Array>): bigint {
  * numberToBytesBE(255n, 2);
  * ```
  */
-export function numberToBytesBE(n: number | bigint, len: number): TRet<Uint8Array> {
+export function numberToBytesBE(n: number | bigint, len: number): Uint8Array<ArrayBuffer> {
   anumber_(len);
   if (len === 0) throw new Error('zero output length is invalid');
   n = abignumber(n);
@@ -519,7 +519,7 @@ export function numberToBytesBE(n: number | bigint, len: number): TRet<Uint8Arra
   const hex = n.toString(16);
   // Detect overflow before hex parsing so oversized values don't leak the shared odd-hex error.
   if (hex.length > expectedLen) throw new RangeError('number is too large');
-  return hexToBytes_(hex.padStart(expectedLen, '0')) as TRet<Uint8Array>;
+  return hexToBytes_(hex.padStart(expectedLen, '0'));
 }
 /**
  * Encodes a bigint into fixed-length little-endian bytes.
@@ -535,8 +535,8 @@ export function numberToBytesBE(n: number | bigint, len: number): TRet<Uint8Arra
  * numberToBytesLE(255n, 2);
  * ```
  */
-export function numberToBytesLE(n: number | bigint, len: number): TRet<Uint8Array> {
-  return numberToBytesBE(n, len).reverse() as TRet<Uint8Array>;
+export function numberToBytesLE(n: number | bigint, len: number): Uint8Array<ArrayBuffer> {
+  return numberToBytesBE(n, len).reverse();
 }
 // Unpadded, rarely used
 /**
@@ -551,8 +551,8 @@ export function numberToBytesLE(n: number | bigint, len: number): TRet<Uint8Arra
  * numberToVarBytesBE(255n);
  * ```
  */
-export function numberToVarBytesBE(n: number | bigint): TRet<Uint8Array> {
-  return hexToBytes_(numberToHexUnpadded(abignumber(n))) as TRet<Uint8Array>;
+export function numberToVarBytesBE(n: number | bigint): Uint8Array<ArrayBuffer> {
+  return hexToBytes_(numberToHexUnpadded(abignumber(n)));
 }
 
 // Compares 2 u8a-s in kinda constant time
@@ -568,7 +568,7 @@ export function numberToVarBytesBE(n: number | bigint): TRet<Uint8Array> {
  * equalBytes(Uint8Array.of(1), Uint8Array.of(1));
  * ```
  */
-export function equalBytes(a: TArg<Uint8Array>, b: TArg<Uint8Array>): boolean {
+export function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
   a = abytes(a);
   b = abytes(b);
   if (a.length !== b.length) return false;
@@ -589,10 +589,10 @@ export function equalBytes(a: TArg<Uint8Array>, b: TArg<Uint8Array>): boolean {
  * copyBytes(Uint8Array.of(1, 2, 3));
  * ```
  */
-export function copyBytes(bytes: TArg<Uint8Array>): TRet<Uint8Array> {
+export function copyBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   // `Uint8Array.from(...)` would also accept arrays / other typed arrays. Keep this helper strict
   // because callers use it at byte-validation boundaries before mutating the detached copy.
-  return Uint8Array.from(abytes(bytes)) as TRet<Uint8Array>;
+  return Uint8Array.from(abytes(bytes));
 }
 
 /**
@@ -609,7 +609,7 @@ export function copyBytes(bytes: TArg<Uint8Array>): TRet<Uint8Array> {
  * asciiToBytes('ABC');
  * ```
  */
-export function asciiToBytes(ascii: string): TRet<Uint8Array> {
+export function asciiToBytes(ascii: string): Uint8Array<ArrayBuffer> {
   if (typeof ascii !== 'string') throw new TypeError('ascii string expected, got ' + typeof ascii);
   return Uint8Array.from(ascii, (c, i) => {
     const charCode = c.charCodeAt(0);
@@ -619,7 +619,7 @@ export function asciiToBytes(ascii: string): TRet<Uint8Array> {
       );
     }
     return charCode;
-  }) as TRet<Uint8Array>;
+  });
 }
 
 /**
@@ -771,7 +771,7 @@ export const bitMask = (n: number): bigint => {
 
 // DRBG
 
-type Pred<T> = (v: TArg<Uint8Array>) => T | undefined;
+type Pred<T> = (v: Uint8Array) => T | undefined;
 /**
  * Minimal HMAC-DRBG from NIST 800-90 for RFC6979 sigs.
  * @param hashLen - Hash output size in bytes. Callers are expected to pass a positive length; `0`
@@ -797,13 +797,13 @@ type Pred<T> = (v: TArg<Uint8Array>) => T | undefined;
 export function createHmacDrbg<T>(
   hashLen: number,
   qByteLen: number,
-  hmacFn: TArg<HmacFn>
-): TRet<(seed: Uint8Array, predicate: Pred<T>) => T> {
+  hmacFn: HmacFn
+): (seed: Uint8Array, predicate: Pred<T>) => T {
   anumber_(hashLen, 'hashLen');
   anumber_(qByteLen, 'qByteLen');
   if (typeof hmacFn !== 'function') throw new TypeError('hmacFn must be a function');
   // creates Uint8Array
-  const u8n = (len: number): TRet<Uint8Array> => new Uint8Array(len) as TRet<Uint8Array>;
+  const u8n = (len: number): Uint8Array<ArrayBuffer> => new Uint8Array(len);
   const NULL = Uint8Array.of();
   const byte0 = Uint8Array.of(0x00);
   const byte1 = Uint8Array.of(0x01);
@@ -821,8 +821,8 @@ export function createHmacDrbg<T>(
     i = 0;
   };
   // hmac(k)(v, ...values)
-  const h = (...msgs: TArg<Uint8Array[]>) => (hmacFn as HmacFn)(k, concatBytes(v, ...msgs));
-  const reseed = (seed: TArg<Uint8Array> = NULL) => {
+  const h = (...msgs: Uint8Array[]) => (hmacFn as HmacFn)(k, concatBytes(v, ...msgs));
+  const reseed = (seed: Uint8Array = NULL) => {
     // HMAC-DRBG reseed() function. Steps D-G
     k = h(byte0, seed); // k = hmac(k || v || 0x00 || seed)
     v = h(); // v = hmac(k || v)
@@ -843,7 +843,7 @@ export function createHmacDrbg<T>(
     }
     return concatBytes(...out);
   };
-  const genUntil = (seed: TArg<Uint8Array>, pred: TArg<Pred<T>>): T => {
+  const genUntil = (seed: Uint8Array, pred: Pred<T>): T => {
     reset();
     reseed(seed); // Steps D-G
     let res: T | undefined = undefined; // Step H: grind until the predicate accepts a candidate.
@@ -852,7 +852,7 @@ export function createHmacDrbg<T>(
     reset();
     return res;
   };
-  return genUntil as TRet<(seed: Uint8Array, predicate: Pred<T>) => T>;
+  return genUntil;
 }
 
 /**

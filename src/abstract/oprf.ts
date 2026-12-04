@@ -62,8 +62,6 @@ import {
   randomBytes,
   _getOwnOption,
   validateObject,
-  type TArg,
-  type TRet,
 } from '../utils.ts';
 import { mulAddUnsafe, validatePointCons, type CurvePoint, type CurvePointCons } from './curve.ts';
 import { _DST_scalar, type H2CDSTOpts } from './hash-to-curve.ts';
@@ -78,7 +76,7 @@ export type ScalarBytes = Uint8Array;
 export type Bytes = Uint8Array;
 const _DST_scalarBytes = /* @__PURE__ */ asciiToBytes(_DST_scalar);
 /** Cryptographically secure byte generator used for blinds and proofs. */
-export type RNG = typeof randomBytes;
+export type RNG = (bytesLength?: number) => Uint8Array;
 
 /** Curve and hash hooks required to instantiate one OPRF ciphersuite. */
 export type OPRFOpts<P extends CurvePoint<any, P>> = {
@@ -95,7 +93,7 @@ export type OPRFOpts<P extends CurvePoint<any, P>> = {
    * @param msg - Message bytes to hash.
    * @returns Digest bytes.
    */
-  hash(msg: TArg<Bytes>): TRet<Bytes>;
+  hash(msg: Bytes): Uint8Array<ArrayBuffer>;
   /**
    * Hash arbitrary bytes into one scalar in the suite order.
    * @param msg - Message bytes to map.
@@ -103,7 +101,7 @@ export type OPRFOpts<P extends CurvePoint<any, P>> = {
    * Implementations MUST treat `msg` and `options` as read-only.
    * @returns Scalar in the suite order.
    */
-  hashToScalar(msg: TArg<Uint8Array>, options: TArg<H2CDSTOpts>): bigint;
+  hashToScalar(msg: Uint8Array, options: H2CDSTOpts): bigint;
   /**
    * Hash arbitrary bytes directly onto one curve point.
    * @param msg - Message bytes to map.
@@ -111,36 +109,36 @@ export type OPRFOpts<P extends CurvePoint<any, P>> = {
    * Implementations MUST treat `msg` and `options` as read-only.
    * @returns Point on the suite curve.
    */
-  hashToGroup(msg: TArg<Uint8Array>, options: TArg<H2CDSTOpts>): P;
+  hashToGroup(msg: Uint8Array, options: H2CDSTOpts): P;
 };
 
 /** Server keypair for one OPRF suite. */
 export type OPRFKeys = {
   /** Secret scalar kept by the server. */
-  secretKey: TRet<ScalarBytes>;
+  secretKey: Uint8Array<ArrayBuffer>;
   /** Public point distributed to clients in verifiable modes. */
-  publicKey: TRet<PointBytes>;
+  publicKey: Uint8Array<ArrayBuffer>;
 };
 /** Result of the client-side blind step. */
 export type OPRFBlind = {
   /** Secret blind scalar that the client keeps locally. */
-  blind: TRet<ScalarBytes>;
+  blind: Uint8Array<ArrayBuffer>;
   /** Blinded group element sent to the server. */
-  blinded: TRet<PointBytes>;
+  blinded: Uint8Array<ArrayBuffer>;
 };
 /** Server response for one verifiable OPRF evaluation. */
 export type OPRFBlindEval = {
   /** Evaluated group element returned by the server. */
-  evaluated: TRet<PointBytes>;
+  evaluated: Uint8Array<ArrayBuffer>;
   /** DLEQ proof binding the evaluation to the server public key. */
-  proof: TRet<Bytes>;
+  proof: Uint8Array<ArrayBuffer>;
 };
 /** Server response for a batch of verifiable OPRF evaluations. */
 export type OPRFBlindEvalBatch = {
   /** Evaluated group elements returned for each blinded input. */
-  evaluated: TRet<PointBytes[]>;
+  evaluated: Uint8Array<ArrayBuffer>[];
   /** Batch proof covering all evaluated elements. */
-  proof: TRet<Bytes>;
+  proof: Uint8Array<ArrayBuffer>;
 };
 /** One finalized transcript item used by batch verification helpers. */
 export type OPRFFinalizeItem = {
@@ -154,7 +152,7 @@ export type OPRFFinalizeItem = {
   blinded: PointBytes;
 };
 /** Result of the POPRF client-side blind step with the tweaked server public key. */
-export type OPRFBlindTweaked = OPRFBlind & { tweakedKey: TRet<PointBytes> };
+export type OPRFBlindTweaked = OPRFBlind & { tweakedKey: Uint8Array<ArrayBuffer> };
 
 /**
  * Represents a full OPRF ciphersuite implementation according to RFC 9497.
@@ -184,7 +182,7 @@ export type OPRF = {
      * (Server-side) Generates a new random private/public key pair for the server.
      * @returns A new key pair.
      */
-    generateKeyPair(): TRet<OPRFKeys>;
+    generateKeyPair(): OPRFKeys;
 
     /**
      * (Server-side) Deterministically derives a private/public key pair from a seed.
@@ -192,7 +190,7 @@ export type OPRF = {
      * @param keyInfo - An optional byte string for domain separation.
      * @returns The derived key pair.
      */
-    deriveKeyPair(seed: TArg<Bytes>, keyInfo: TArg<Bytes>): TRet<OPRFKeys>;
+    deriveKeyPair(seed: Bytes, keyInfo: Bytes): OPRFKeys;
 
     /**
      * (Client-side) The first step of the protocol. The client blinds its private input.
@@ -201,7 +199,7 @@ export type OPRF = {
      * @returns An object containing the `blind` scalar (which the client MUST keep secret)
      * and the `blinded` element (which the client sends to the server).
      */
-    blind(input: TArg<Bytes>, rng?: RNG): TRet<OPRFBlind>;
+    blind(input: Bytes, rng?: RNG): OPRFBlind;
 
     /**
      * (Server-side) The second step. The server evaluates the client's blinded element
@@ -210,7 +208,7 @@ export type OPRF = {
      * @param blinded - The blinded group element received from the client.
      * @returns The evaluated group element, to be sent back to the client.
      */
-    blindEvaluate(secretKey: TArg<ScalarBytes>, blinded: TArg<PointBytes>): TRet<PointBytes>;
+    blindEvaluate(secretKey: ScalarBytes, blinded: PointBytes): Uint8Array<ArrayBuffer>;
 
     /**
      * (Client-side) The final step. The client unblinds the server's response to
@@ -220,11 +218,7 @@ export type OPRF = {
      * @param evaluated - The evaluated group element received from the server.
      * @returns The final OPRF output, `Hash(len(input)||input||len(unblinded)||unblinded||"Finalize")`.
      */
-    finalize(
-      input: TArg<Bytes>,
-      blind: TArg<ScalarBytes>,
-      evaluated: TArg<PointBytes>
-    ): TRet<Bytes>;
+    finalize(input: Bytes, blind: ScalarBytes, evaluated: PointBytes): Uint8Array<ArrayBuffer>;
   };
 
   /**
@@ -234,11 +228,11 @@ export type OPRF = {
    */
   readonly voprf: {
     /** (Server-side) Generates a key pair for the VOPRF mode. */
-    generateKeyPair(): TRet<OPRFKeys>;
+    generateKeyPair(): OPRFKeys;
     /** (Server-side) Deterministically derives a key pair for the VOPRF mode. */
-    deriveKeyPair(seed: TArg<Bytes>, keyInfo: TArg<Bytes>): TRet<OPRFKeys>;
+    deriveKeyPair(seed: Bytes, keyInfo: Bytes): OPRFKeys;
     /** (Client-side) Blinds the client's private input for the VOPRF protocol. */
-    blind(input: TArg<Bytes>, rng?: RNG): TRet<OPRFBlind>;
+    blind(input: Bytes, rng?: RNG): OPRFBlind;
 
     /**
      * (Server-side) Evaluates the client's blinded element and generates a DLEQ proof
@@ -250,11 +244,11 @@ export type OPRF = {
      * @returns The evaluated element and a proof of correct computation.
      */
     blindEvaluate(
-      secretKey: TArg<ScalarBytes>,
-      publicKey: TArg<PointBytes>,
-      blinded: TArg<PointBytes>,
+      secretKey: ScalarBytes,
+      publicKey: PointBytes,
+      blinded: PointBytes,
       rng?: RNG
-    ): TRet<OPRFBlindEval>;
+    ): OPRFBlindEval;
 
     /**
      * (Server-side) An optimized batch version of `blindEvaluate`. It evaluates multiple
@@ -267,11 +261,11 @@ export type OPRF = {
      * @returns An array of evaluated elements and a single proof for the batch.
      */
     blindEvaluateBatch(
-      secretKey: TArg<ScalarBytes>,
-      publicKey: TArg<PointBytes>,
-      blinded: TArg<PointBytes[]>,
+      secretKey: ScalarBytes,
+      publicKey: PointBytes,
+      blinded: PointBytes[],
       rng?: RNG
-    ): TRet<OPRFBlindEvalBatch>;
+    ): OPRFBlindEvalBatch;
 
     /**
      * (Client-side) The final step. The client verifies the server's proof, and if valid,
@@ -286,13 +280,13 @@ export type OPRF = {
      * @throws If the proof verification fails. {@link Error}
      */
     finalize(
-      input: TArg<Bytes>,
-      blind: TArg<ScalarBytes>,
-      evaluated: TArg<PointBytes>,
-      blinded: TArg<PointBytes>,
-      publicKey: TArg<PointBytes>,
-      proof: TArg<Bytes>
-    ): TRet<Bytes>;
+      input: Bytes,
+      blind: ScalarBytes,
+      evaluated: PointBytes,
+      blinded: PointBytes,
+      publicKey: PointBytes,
+      proof: Bytes
+    ): Uint8Array<ArrayBuffer>;
 
     /**
      * (Client-side) The batch-aware version of `finalize`. It verifies a single batch proof
@@ -304,10 +298,10 @@ export type OPRF = {
      * @throws If the proof verification fails. {@link Error}
      */
     finalizeBatch(
-      items: TArg<OPRFFinalizeItem[]>,
-      publicKey: TArg<PointBytes>,
-      proof: TArg<Bytes>
-    ): TRet<Bytes[]>;
+      items: OPRFFinalizeItem[],
+      publicKey: PointBytes,
+      proof: Bytes
+    ): Uint8Array<ArrayBuffer>[];
   };
 
   /**
@@ -318,11 +312,11 @@ export type OPRF = {
    * @param info - A public byte string to be mixed into the computation.
    * @returns An object with the POPRF protocol functions.
    */
-  readonly poprf: (info: TArg<Bytes>) => {
+  readonly poprf: (info: Bytes) => {
     /** (Server-side) Generates a key pair for the POPRF mode. */
-    generateKeyPair(): TRet<OPRFKeys>;
+    generateKeyPair(): OPRFKeys;
     /** (Server-side) Deterministically derives a key pair for the POPRF mode. */
-    deriveKeyPair(seed: TArg<Bytes>, keyInfo: TArg<Bytes>): TRet<OPRFKeys>;
+    deriveKeyPair(seed: Bytes, keyInfo: Bytes): OPRFKeys;
 
     /**
      * (Client-side) Blinds the client's private input and computes the "tweaked key".
@@ -333,7 +327,7 @@ export type OPRF = {
      * @returns The `blind`, `blinded` element, and the `tweakedKey`
      *   the client uses for verification.
      */
-    blind(input: TArg<Bytes>, publicKey: TArg<PointBytes>, rng?: RNG): TRet<OPRFBlindTweaked>;
+    blind(input: Bytes, publicKey: PointBytes, rng?: RNG): OPRFBlindTweaked;
 
     /**
      * (Server-side) Evaluates the blinded element using a key derived from
@@ -344,11 +338,7 @@ export type OPRF = {
      * @param rng - An optional RNG for the proof.
      * @returns The evaluated element and a proof of correct computation.
      */
-    blindEvaluate(
-      secretKey: TArg<ScalarBytes>,
-      blinded: TArg<PointBytes>,
-      rng?: RNG
-    ): TRet<OPRFBlindEval>;
+    blindEvaluate(secretKey: ScalarBytes, blinded: PointBytes, rng?: RNG): OPRFBlindEval;
 
     /**
      * (Server-side) A batch-aware version of `blindEvaluate` for the POPRF mode.
@@ -358,10 +348,10 @@ export type OPRF = {
      * @returns An array of evaluated elements and a single proof for the batch.
      */
     blindEvaluateBatch(
-      secretKey: TArg<ScalarBytes>,
-      blinded: TArg<PointBytes[]>,
+      secretKey: ScalarBytes,
+      blinded: PointBytes[],
       rng?: RNG
-    ): TRet<OPRFBlindEvalBatch>;
+    ): OPRFBlindEvalBatch;
 
     /**
      * (Client-side) A batch-aware version of `finalize` for the POPRF mode.
@@ -374,10 +364,10 @@ export type OPRF = {
      * @throws If proof verification fails. {@link Error}
      */
     finalizeBatch(
-      items: TArg<OPRFFinalizeItem[]>,
-      proof: TArg<Bytes>,
-      tweakedKey: TArg<PointBytes>
-    ): TRet<Bytes[]>;
+      items: OPRFFinalizeItem[],
+      proof: Bytes,
+      tweakedKey: PointBytes
+    ): Uint8Array<ArrayBuffer>[];
 
     /**
      * (Client-side) Finalizes the POPRF protocol. It verifies the server's proof against the
@@ -392,13 +382,13 @@ export type OPRF = {
      * @throws If proof verification fails. {@link Error}
      */
     finalize(
-      input: TArg<Bytes>,
-      blind: TArg<ScalarBytes>,
-      evaluated: TArg<PointBytes>,
-      blinded: TArg<PointBytes>,
-      proof: TArg<Bytes>,
-      tweakedKey: TArg<PointBytes>
-    ): TRet<Bytes>;
+      input: Bytes,
+      blind: ScalarBytes,
+      evaluated: PointBytes,
+      blinded: PointBytes,
+      proof: Bytes,
+      tweakedKey: PointBytes
+    ): Uint8Array<ArrayBuffer>;
 
     /**
      * A non-interactive evaluation function for an entity that knows all inputs.
@@ -408,7 +398,7 @@ export type OPRF = {
      * @param input - The client's private input.
      * @returns The final POPRF output.
      */
-    evaluate(secretKey: TArg<ScalarBytes>, input: TArg<Bytes>): TRet<Bytes>;
+    evaluate(secretKey: ScalarBytes, input: Bytes): Uint8Array<ArrayBuffer>;
   };
 };
 
@@ -433,7 +423,7 @@ export type OPRF = {
  * const keys = oprf.oprf.generateKeyPair();
  * ```
  */
-export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): TRet<OPRF> {
+export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): OPRF {
   validateObject(opts, {
     name: 'string',
     hash: 'function',
@@ -450,11 +440,11 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): TRe
   // using a public exponent to avoid the input-dependent Euclidean loop.
   const invertSecret = (value: bigint) => invertCt(value, Fn.ORDER);
 
-  const hashToGroup = (msg: TArg<Uint8Array>, ctx: TArg<Uint8Array>) =>
+  const hashToGroup = (msg: Uint8Array, ctx: Uint8Array) =>
     hashToGroupHook(msg, {
       DST: concatBytes(asciiToBytes('HashToGroup-'), ctx),
     }) as P;
-  const hashToScalarPrefixed = (msg: TArg<Uint8Array>, ctx: TArg<Uint8Array>) =>
+  const hashToScalarPrefixed = (msg: Uint8Array, ctx: Uint8Array) =>
     hashToScalar(msg, { DST: concatBytes(_DST_scalarBytes, ctx) });
   const randomScalar = (rng: RNG = randomBytes) => {
     if (typeof rng !== 'function')
@@ -478,7 +468,7 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): TRe
   const ctxVOPRF = getCtx(0x01);
   const ctxPOPRF = getCtx(0x02);
 
-  function encode(...args: TArg<(Uint8Array | number | string)[]>): TRet<Bytes> {
+  function encode(...args: (Uint8Array | number | string)[]): Uint8Array<ArrayBuffer> {
     const res = [];
     for (const a of args) {
       if (typeof a === 'number') res.push(numberToBytesBE(a, 2));
@@ -489,9 +479,9 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): TRe
       }
     }
     // No wipe here, since will modify actual bytes
-    return concatBytes(...res) as TRet<Bytes>;
+    return concatBytes(...res);
   }
-  const inputBytes = (title: string, bytes: TArg<Uint8Array>) => {
+  const inputBytes = (title: string, bytes: Uint8Array) => {
     abytes(bytes, undefined, title);
     // RFC 9497 §1.2 limits PrivateInput/PublicInput to 2^16 - 1 bytes because these values are
     // length-prefixed with two bytes before use throughout the protocol.
@@ -501,10 +491,10 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): TRe
       );
     return bytes;
   };
-  const hashInput = (...bytes: TArg<Uint8Array[]>): TRet<Bytes> =>
-    hash(encode(...bytes, 'Finalize')) as TRet<Bytes>;
+  const hashInput = (...bytes: Uint8Array[]): Uint8Array<ArrayBuffer> =>
+    hash(encode(...bytes, 'Finalize'));
 
-  function getTranscripts(B: P, C: P[], D: P[], ctx: TArg<Bytes>) {
+  function getTranscripts(B: P, C: P[], D: P[], ctx: Bytes) {
     const Bm = B.toBytes();
     const seed = hash(encode(Bm, concatBytes(asciiToBytes('Seed-'), ctx)));
     const res: bigint[] = [];
@@ -517,20 +507,14 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): TRe
     return res;
   }
 
-  function computeComposites(B: P, C: P[], D: P[], ctx: TArg<Bytes>) {
+  function computeComposites(B: P, C: P[], D: P[], ctx: Bytes) {
     const T = getTranscripts(B, C, D, ctx);
     const M = msm(C, T);
     const Z = msm(D, T);
     return { M, Z };
   }
 
-  function computeCompositesFast(
-    k: bigint,
-    B: P,
-    C: P[],
-    D: P[],
-    ctx: TArg<Bytes>
-  ): { M: P; Z: P } {
+  function computeCompositesFast(k: bigint, B: P, C: P[], D: P[], ctx: Bytes): { M: P; Z: P } {
     const T = getTranscripts(B, C, D, ctx);
     const M = msm(C, T);
     // RFC 9497 §2.2.1 ComputeCompositesFast derives weights from both C and D in getTranscripts(),
@@ -539,22 +523,29 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): TRe
     return { M, Z };
   }
 
-  function challengeTranscript(B: P, M: P, Z: P, t2: P, t3: P, ctx: TArg<Bytes>) {
+  function challengeTranscript(B: P, M: P, Z: P, t2: P, t3: P, ctx: Bytes) {
     const [Bm, a0, a1, a2, a3] = [B, M, Z, t2, t3].map((i) => i.toBytes());
     return hashToScalarPrefixed(encode(Bm, a0, a1, a2, a3, 'Challenge'), ctx);
   }
 
-  function generateProof(ctx: TArg<Bytes>, k: bigint, B: P, C: P[], D: P[], rng: RNG): TRet<Bytes> {
+  function generateProof(
+    ctx: Bytes,
+    k: bigint,
+    B: P,
+    C: P[],
+    D: P[],
+    rng: RNG
+  ): Uint8Array<ArrayBuffer> {
     const { M, Z } = computeCompositesFast(k, B, C, D, ctx);
     const r = randomScalar(rng);
     const t2 = Point.BASE.multiply(r);
     const t3 = M.multiply(r);
     const c = challengeTranscript(B, M, Z, t2, t3, ctx);
     const s = Fn.sub(r, Fn.mul(c, k)); // r - c*k
-    return concatBytes(...[c, s].map((i) => Fn.toBytes(i))) as TRet<Bytes>;
+    return concatBytes(...[c, s].map((i) => Fn.toBytes(i)));
   }
 
-  function verifyProof(ctx: TArg<Bytes>, B: P, C: P[], D: P[], proof: TArg<Bytes>) {
+  function verifyProof(ctx: Bytes, B: P, C: P[], D: P[], proof: Bytes) {
     abytes(proof, 2 * Fn.BYTES);
     const { M, Z } = computeComposites(B, C, D, ctx);
     const [c, s] = [proof.subarray(0, Fn.BYTES), proof.subarray(Fn.BYTES)].map((f) =>
@@ -566,13 +557,13 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): TRe
     if (!Fn.eql(c, expectedC)) throw new Error('proof verification failed');
   }
 
-  function generateKeyPair(): TRet<OPRFKeys> {
+  function generateKeyPair(): OPRFKeys {
     const skS = randomScalar();
     const pkS = Point.BASE.multiply(skS);
-    return { secretKey: Fn.toBytes(skS), publicKey: pkS.toBytes() } as TRet<OPRFKeys>;
+    return { secretKey: Fn.toBytes(skS), publicKey: pkS.toBytes() } as OPRFKeys;
   }
 
-  function deriveKeyPair(ctx: TArg<Bytes>, seed: TArg<Bytes>, info: TArg<Bytes>): TRet<OPRFKeys> {
+  function deriveKeyPair(ctx: Bytes, seed: Bytes, info: Bytes): OPRFKeys {
     // RFC 9497 §3.2.1 defines `seed[32]`; reject other sizes here because this public API already
     // documents a 32-byte seed instead of generic input keying material.
     abytes(seed, 32, 'seed');
@@ -586,12 +577,12 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): TRe
       return {
         secretKey: Fn.toBytes(skS),
         publicKey: Point.BASE.multiply(skS).toBytes(),
-      } as TRet<OPRFKeys>;
+      } as OPRFKeys;
     }
     throw new Error('Cannot derive key');
   }
   const pointLength = Point.BASE.toBytes().length;
-  const wirePoint = (label: string, bytes: TArg<Uint8Array>) => {
+  const wirePoint = (label: string, bytes: Uint8Array) => {
     const point = Point.fromBytes(bytes);
     // RFC 9497 §3.3 says applications MUST reject group-identity Elements received over the wire
     // after deserialization, even if the suite decoder itself accepts the identity encoding.
@@ -600,23 +591,15 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): TRe
     if (bytes.length !== pointLength) throw new RangeError(label + ' point encoding');
     return point;
   };
-  function blind(
-    ctx: TArg<Bytes>,
-    input: TArg<Uint8Array>,
-    rng: RNG = randomBytes
-  ): TRet<OPRFBlind> {
+  function blind(ctx: Bytes, input: Uint8Array, rng: RNG = randomBytes): OPRFBlind {
     input = inputBytes('input', input);
     const blind = randomScalar(rng);
     const inputPoint = hashToGroup(input, ctx);
     if (inputPoint.equals(Point.ZERO)) throw new Error('Input point at infinity');
     const blinded = inputPoint.multiply(blind);
-    return { blind: Fn.toBytes(blind), blinded: blinded.toBytes() } as TRet<OPRFBlind>;
+    return { blind: Fn.toBytes(blind), blinded: blinded.toBytes() } as OPRFBlind;
   }
-  function evaluate(
-    ctx: TArg<Bytes>,
-    secretKey: TArg<ScalarBytes>,
-    input: TArg<Bytes>
-  ): TRet<Bytes> {
+  function evaluate(ctx: Bytes, secretKey: ScalarBytes, input: Bytes): Uint8Array<ArrayBuffer> {
     input = inputBytes('input', input);
     const skS = Fn.fromBytes(secretKey);
     const inputPoint = hashToGroup(input, ctx);
@@ -626,62 +609,59 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): TRe
   }
   const oprf = Object.freeze({
     generateKeyPair,
-    deriveKeyPair: (seed: TArg<Bytes>, keyInfo: TArg<Bytes>) =>
-      deriveKeyPair(ctxOPRF, seed, keyInfo),
-    blind: (input: TArg<Bytes>, rng: RNG = randomBytes) => blind(ctxOPRF, input, rng),
-    blindEvaluate(secretKey: TArg<ScalarBytes>, blindedPoint: TArg<PointBytes>): TRet<PointBytes> {
+    deriveKeyPair: (seed: Bytes, keyInfo: Bytes) => deriveKeyPair(ctxOPRF, seed, keyInfo),
+    blind: (input: Bytes, rng: RNG = randomBytes) => blind(ctxOPRF, input, rng),
+    blindEvaluate(secretKey: ScalarBytes, blindedPoint: PointBytes): Uint8Array<ArrayBuffer> {
       const skS = Fn.fromBytes(secretKey);
       const elm = wirePoint('blinded', blindedPoint);
-      return elm.multiply(skS).toBytes() as TRet<PointBytes>;
+      return elm.multiply(skS).toBytes() as Uint8Array<ArrayBuffer>;
     },
     finalize(
-      input: TArg<Bytes>,
-      blindBytes: TArg<ScalarBytes>,
-      evaluatedBytes: TArg<PointBytes>
-    ): TRet<Bytes> {
+      input: Bytes,
+      blindBytes: ScalarBytes,
+      evaluatedBytes: PointBytes
+    ): Uint8Array<ArrayBuffer> {
       input = inputBytes('input', input);
       const blind = Fn.fromBytes(blindBytes);
       const evalPoint = wirePoint('evaluated', evaluatedBytes);
       const unblinded = evalPoint.multiply(invertSecret(blind)).toBytes();
       return hashInput(input, unblinded);
     },
-    evaluate: (secretKey: TArg<ScalarBytes>, input: TArg<Bytes>) =>
-      evaluate(ctxOPRF, secretKey, input),
+    evaluate: (secretKey: ScalarBytes, input: Bytes) => evaluate(ctxOPRF, secretKey, input),
   });
 
   const voprf = Object.freeze({
     generateKeyPair,
-    deriveKeyPair: (seed: TArg<Bytes>, keyInfo: TArg<Bytes>) =>
-      deriveKeyPair(ctxVOPRF, seed, keyInfo),
-    blind: (input: TArg<Bytes>, rng: RNG = randomBytes) => blind(ctxVOPRF, input, rng),
+    deriveKeyPair: (seed: Bytes, keyInfo: Bytes) => deriveKeyPair(ctxVOPRF, seed, keyInfo),
+    blind: (input: Bytes, rng: RNG = randomBytes) => blind(ctxVOPRF, input, rng),
     blindEvaluateBatch(
-      secretKey: TArg<ScalarBytes>,
-      publicKey: TArg<PointBytes>,
-      blinded: TArg<PointBytes[]>,
+      secretKey: ScalarBytes,
+      publicKey: PointBytes,
+      blinded: PointBytes[],
       rng: RNG = randomBytes
-    ): TRet<OPRFBlindEvalBatch> {
+    ): OPRFBlindEvalBatch {
       if (!Array.isArray(blinded)) throw new Error('expected array');
       const skS = Fn.fromBytes(secretKey);
       const pkS = wirePoint('public key', publicKey);
       const blindedPoints = blinded.map((i) => wirePoint('blinded', i));
       const evaluated = blindedPoints.map((i) => i.multiply(skS));
       const proof = generateProof(ctxVOPRF, skS, pkS, blindedPoints, evaluated, rng);
-      return { evaluated: evaluated.map((i) => i.toBytes()), proof } as TRet<OPRFBlindEvalBatch>;
+      return { evaluated: evaluated.map((i) => i.toBytes()), proof } as OPRFBlindEvalBatch;
     },
     blindEvaluate(
-      secretKey: TArg<ScalarBytes>,
-      publicKey: TArg<PointBytes>,
-      blinded: TArg<PointBytes>,
+      secretKey: ScalarBytes,
+      publicKey: PointBytes,
+      blinded: PointBytes,
       rng: RNG = randomBytes
-    ): TRet<OPRFBlindEval> {
+    ): OPRFBlindEval {
       const res = this.blindEvaluateBatch(secretKey, publicKey, [blinded], rng);
-      return { evaluated: res.evaluated[0], proof: res.proof } as TRet<OPRFBlindEval>;
+      return { evaluated: res.evaluated[0], proof: res.proof };
     },
     finalizeBatch(
-      items: TArg<OPRFFinalizeItem[]>,
-      publicKey: TArg<PointBytes>,
-      proof: TArg<Bytes>
-    ): TRet<Bytes[]> {
+      items: OPRFFinalizeItem[],
+      publicKey: PointBytes,
+      proof: Bytes
+    ): Uint8Array<ArrayBuffer>[] {
       if (!Array.isArray(items)) throw new Error('expected array');
       const pkS = wirePoint('public key', publicKey);
       const blindedPoints = items.map((i) => wirePoint('blinded', i.blinded));
@@ -694,35 +674,29 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): TRe
         const blind = Fn.fromBytes(i.blind);
         const unblinded = evalPoints[j].multiply(invertSecret(blind)).toBytes();
         return hashInput(input, unblinded);
-      }) as TRet<Bytes[]>;
+      });
     },
     finalize(
-      input: TArg<Bytes>,
-      blind: TArg<ScalarBytes>,
-      evaluated: TArg<PointBytes>,
-      blinded: TArg<PointBytes>,
-      publicKey: TArg<PointBytes>,
-      proof: TArg<Bytes>
-    ): TRet<Bytes> {
+      input: Bytes,
+      blind: ScalarBytes,
+      evaluated: PointBytes,
+      blinded: PointBytes,
+      publicKey: PointBytes,
+      proof: Bytes
+    ): Uint8Array<ArrayBuffer> {
       return this.finalizeBatch([{ input, blind, evaluated, blinded }], publicKey, proof)[0];
     },
-    evaluate: (secretKey: TArg<ScalarBytes>, input: TArg<Bytes>) =>
-      evaluate(ctxVOPRF, secretKey, input),
+    evaluate: (secretKey: ScalarBytes, input: Bytes) => evaluate(ctxVOPRF, secretKey, input),
   });
   // NOTE: info is domain separation
-  const poprf = (info: TArg<Bytes>) => {
+  const poprf = (info: Bytes) => {
     info = copyBytes(inputBytes('info', info));
     const m = hashToScalarPrefixed(encode('Info', info), ctxPOPRF);
     const T = Point.BASE.multiply(m);
     return Object.freeze({
       generateKeyPair,
-      deriveKeyPair: (seed: TArg<Bytes>, keyInfo: TArg<Bytes>) =>
-        deriveKeyPair(ctxPOPRF, seed, keyInfo),
-      blind(
-        input: TArg<Bytes>,
-        publicKey: TArg<PointBytes>,
-        rng: RNG = randomBytes
-      ): TRet<OPRFBlindTweaked> {
+      deriveKeyPair: (seed: Bytes, keyInfo: Bytes) => deriveKeyPair(ctxPOPRF, seed, keyInfo),
+      blind(input: Bytes, publicKey: PointBytes, rng: RNG = randomBytes): OPRFBlindTweaked {
         input = inputBytes('input', input);
         const pkS = wirePoint('public key', publicKey);
         const tweakedKey = T.add(pkS);
@@ -735,13 +709,13 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): TRe
           blind: Fn.toBytes(blind),
           blinded: blindedPoint.toBytes(),
           tweakedKey: tweakedKey.toBytes(),
-        } as TRet<OPRFBlindTweaked>;
+        } as OPRFBlindTweaked;
       },
       blindEvaluateBatch(
-        secretKey: TArg<ScalarBytes>,
-        blinded: TArg<PointBytes[]>,
+        secretKey: ScalarBytes,
+        blinded: PointBytes[],
         rng: RNG = randomBytes
-      ): TRet<OPRFBlindEvalBatch> {
+      ): OPRFBlindEvalBatch {
         if (!Array.isArray(blinded)) throw new Error('expected array');
         const skS = Fn.fromBytes(secretKey);
         const t = Fn.add(skS, m);
@@ -752,21 +726,21 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): TRe
         const evalPoints = blindedPoints.map((i) => i.multiply(invT));
         const tweakedKey = Point.BASE.multiply(t);
         const proof = generateProof(ctxPOPRF, t, tweakedKey, evalPoints, blindedPoints, rng);
-        return { evaluated: evalPoints.map((i) => i.toBytes()), proof } as TRet<OPRFBlindEvalBatch>;
+        return { evaluated: evalPoints.map((i) => i.toBytes()), proof } as OPRFBlindEvalBatch;
       },
       blindEvaluate(
-        secretKey: TArg<ScalarBytes>,
-        blinded: TArg<PointBytes>,
+        secretKey: ScalarBytes,
+        blinded: PointBytes,
         rng: RNG = randomBytes
-      ): TRet<OPRFBlindEval> {
+      ): OPRFBlindEval {
         const res = this.blindEvaluateBatch(secretKey, [blinded], rng);
-        return { evaluated: res.evaluated[0], proof: res.proof } as TRet<OPRFBlindEval>;
+        return { evaluated: res.evaluated[0], proof: res.proof };
       },
       finalizeBatch(
-        items: TArg<OPRFFinalizeItem[]>,
-        proof: TArg<Bytes>,
-        tweakedKey: TArg<PointBytes>
-      ): TRet<Bytes[]> {
+        items: OPRFFinalizeItem[],
+        proof: Bytes,
+        tweakedKey: PointBytes
+      ): Uint8Array<ArrayBuffer>[] {
         if (!Array.isArray(items)) throw new Error('expected array');
         const inputs = items.map((i) => inputBytes('input', i.input));
         const evalPoints = items.map((i) => wirePoint('evaluated', i.evaluated));
@@ -781,19 +755,19 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): TRe
           const blind = Fn.fromBytes(i.blind);
           const point = evalPoints[j].multiply(invertSecret(blind)).toBytes();
           return hashInput(inputs[j], info, point);
-        }) as TRet<Bytes[]>;
+        });
       },
       finalize(
-        input: TArg<Bytes>,
-        blind: TArg<ScalarBytes>,
-        evaluated: TArg<PointBytes>,
-        blinded: TArg<PointBytes>,
-        proof: TArg<Bytes>,
-        tweakedKey: TArg<PointBytes>
-      ): TRet<Bytes> {
+        input: Bytes,
+        blind: ScalarBytes,
+        evaluated: PointBytes,
+        blinded: PointBytes,
+        proof: Bytes,
+        tweakedKey: PointBytes
+      ): Uint8Array<ArrayBuffer> {
         return this.finalizeBatch([{ input, blind, evaluated, blinded }], proof, tweakedKey)[0];
       },
-      evaluate(secretKey: TArg<ScalarBytes>, input: TArg<Bytes>): TRet<Bytes> {
+      evaluate(secretKey: ScalarBytes, input: Bytes): Uint8Array<ArrayBuffer> {
         input = inputBytes('input', input);
         const skS = Fn.fromBytes(secretKey);
         const inputPoint = hashToGroup(input, ctxPOPRF);
@@ -806,5 +780,5 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): TRe
     });
   };
   const res = { name, oprf, voprf, poprf, __tests: Object.freeze({ Fn, invertSecret }) };
-  return Object.freeze(res) as TRet<OPRF>;
+  return Object.freeze(res);
 }

@@ -16,7 +16,7 @@ import {
   type EdwardsPoint,
 } from './abstract/edwards.ts';
 import { ecdsa, weierstrass, type ECDSA, type WeierstrassOpts } from './abstract/weierstrass.ts';
-import { asciiToBytes, type TArg } from './utils.ts';
+import { asciiToBytes } from './utils.ts';
 
 // Jubjub curves have 𝔽p over scalar fields of other curves. They are friendly to ZK proofs.
 
@@ -109,10 +109,7 @@ const jubjub_gh_first_block = /* @__PURE__ */ asciiToBytes(
  * const point = jubjub_groupHash(tag, personalization);
  * ```
  */
-export function jubjub_groupHash(
-  tag: TArg<Uint8Array>,
-  personalization: TArg<Uint8Array>
-): EdwardsPoint {
+export function jubjub_groupHash(tag: Uint8Array, personalization: Uint8Array): EdwardsPoint {
   const h = blake2s.create({ personalization, dkLen: 32 });
   h.update(jubjub_gh_first_block);
   h.update(tag);
@@ -144,10 +141,7 @@ export function jubjub_groupHash(
  * const point = jubjub_findGroupHash(msg, personalization);
  * ```
  */
-export function jubjub_findGroupHash(
-  m: TArg<Uint8Array>,
-  personalization: TArg<Uint8Array>
-): EdwardsPoint {
+export function jubjub_findGroupHash(m: Uint8Array, personalization: Uint8Array): EdwardsPoint {
   // Validate BLAKE2s personalization once up front; otherwise the retry loop swallows the real
   // input error and turns it into a misleading "tag overflow".
   abytes(personalization, 8, 'personalization');

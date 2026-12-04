@@ -5,7 +5,7 @@
  * @module
  */
 /*! noble-curves - MIT License (c) 2022 Paul Miller (paulmillr.com) */
-import type { CHash, TArg, TRet } from '../utils.ts';
+import type { CHash } from '../utils.ts';
 import {
   aarray,
   abool,
@@ -97,21 +97,21 @@ export type H2CHasherBase<PC extends PC_ANY> = {
    * @param options - Optional domain-separation override. See {@link H2CDSTOpts}.
    * @returns Curve point after hash-to-curve.
    */
-  hashToCurve(msg: TArg<Uint8Array>, options?: TArg<H2CDSTOpts>): PC_P<PC>;
+  hashToCurve(msg: Uint8Array, options?: H2CDSTOpts): PC_P<PC>;
   /**
    * Hash arbitrary bytes to one scalar.
    * @param msg - Input message bytes.
    * @param options - Optional domain-separation override. See {@link H2CDSTOpts}.
    * @returns Scalar reduced into the target field.
    */
-  hashToScalar(msg: TArg<Uint8Array>, options?: TArg<H2CDSTOpts>): bigint;
+  hashToScalar(msg: Uint8Array, options?: H2CDSTOpts): bigint;
   /**
    * Derive one curve point from non-uniform bytes without the random-oracle
    * guarantees of `hashToCurve`.
    * Accepts the same arguments as `hashToCurve`, but runs the encode-to-curve
    * path instead of the random-oracle construction.
    */
-  deriveToCurve?(msg: TArg<Uint8Array>, options?: TArg<H2CDSTOpts>): PC_P<PC>;
+  deriveToCurve?(msg: Uint8Array, options?: H2CDSTOpts): PC_P<PC>;
   /** Point constructor for the target curve. */
   Point: PC;
 };
@@ -129,7 +129,7 @@ export type H2CHasher<PC extends PC_ANY> = H2CHasherBase<PC> & {
    * @param options - Optional domain-separation override. See {@link H2CDSTOpts}.
    * @returns Curve point after encode-to-curve.
    */
-  encodeToCurve(msg: TArg<Uint8Array>, options?: TArg<H2CDSTOpts>): PC_P<PC>;
+  encodeToCurve(msg: Uint8Array, options?: H2CDSTOpts): PC_P<PC>;
   /** Deterministic map from `hash_to_field` tuples into affine coordinates. */
   mapToCurve: MapToCurve<PC_F<PC>>;
   /** Default RFC 9380 options captured by this hasher bundle. */
@@ -140,7 +140,7 @@ export type H2CHasher<PC extends PC_ANY> = H2CHasherBase<PC> & {
 const os2ip = bytesToNumberBE;
 
 // Integer to Octet Stream (numberToBytesBE).
-function i2osp(value: number, length: number): TRet<Uint8Array> {
+function i2osp(value: number, length: number): Uint8Array<ArrayBuffer> {
   asafenumber(value);
   asafenumber(length);
   // This helper stays on the JS bitwise/u32 fast-path. Callers that need wider encodings should
@@ -152,27 +152,27 @@ function i2osp(value: number, length: number): TRet<Uint8Array> {
     res[i] = value & 0xff;
     value >>>= 8;
   }
-  return new Uint8Array(res) as TRet<Uint8Array>;
+  return new Uint8Array(res);
 }
 
 // RFC 9380 only applies strxor() to equal-length strings; callers must preserve that invariant.
-function strxor(a: TArg<Uint8Array>, b: TArg<Uint8Array>): TRet<Uint8Array> {
+function strxor(a: Uint8Array, b: Uint8Array): Uint8Array<ArrayBuffer> {
   const arr = new Uint8Array(a.length);
   for (let i = 0; i < a.length; i++) {
     arr[i] = a[i] ^ b[i];
   }
-  return arr as TRet<Uint8Array>;
+  return arr;
 }
 
 // User can always use utf8 if they want, by passing Uint8Array.
 // If string is passed, we treat it as ASCII: other formats are likely a mistake.
-function normDST(DST: TArg<AsciiOrBytes>, allowEmptyDST: boolean): TRet<Uint8Array> {
+function normDST(DST: AsciiOrBytes, allowEmptyDST: boolean): Uint8Array<ArrayBuffer> {
   if (!isBytes(DST) && typeof DST !== 'string')
     throw new TypeError('DST must be Uint8Array or ascii string');
   const dst = typeof DST === 'string' ? asciiToBytes(DST) : DST;
   // RFC 9380 §3.1 requirement 2: tags "MUST have nonzero length".
   if (dst.length === 0 && !allowEmptyDST) throw new Error('DST must be non-empty');
-  return dst as TRet<Uint8Array>;
+  return dst as Uint8Array<ArrayBuffer>;
 }
 
 /**
@@ -199,12 +199,12 @@ function normDST(DST: TArg<AsciiOrBytes>, allowEmptyDST: boolean): TRet<Uint8Arr
  * ```
  */
 export function expand_message_xmd(
-  msg: TArg<Uint8Array>,
-  DST: TArg<AsciiOrBytes>,
+  msg: Uint8Array,
+  DST: AsciiOrBytes,
   lenInBytes: number,
-  H: TArg<CHash>,
+  H: CHash,
   allowEmptyDST: boolean = false
-): TRet<Uint8Array> {
+): Uint8Array<ArrayBuffer> {
   abytes(msg);
   anumber(lenInBytes, 'lenInBytes');
   abool(allowEmptyDST, 'allowEmptyDST');
@@ -268,13 +268,13 @@ export function expand_message_xmd(
  * ```
  */
 export function expand_message_xof(
-  msg: TArg<Uint8Array>,
-  DST: TArg<AsciiOrBytes>,
+  msg: Uint8Array,
+  DST: AsciiOrBytes,
   lenInBytes: number,
   k: number,
-  H: TArg<CHash>,
+  H: CHash,
   allowEmptyDST: boolean = false
-): TRet<Uint8Array> {
+): Uint8Array<ArrayBuffer> {
   abytes(msg);
   anumber(lenInBytes, 'lenInBytes');
   anumber(k, 'k');
@@ -329,11 +329,7 @@ export function expand_message_xof(
  * });
  * ```
  */
-export function hash_to_field(
-  msg: TArg<Uint8Array>,
-  count: number,
-  options: TArg<H2COpts>
-): bigint[][] {
+export function hash_to_field(msg: Uint8Array, count: number, options: H2COpts): bigint[][] {
   validateObject(
     options,
     {
@@ -442,10 +438,7 @@ export function isogenyMap<T, F extends IField<T>>(field: F, map: XYRatio<T>): X
 export const _DST_scalar = 'HashToScalar-' as const;
 
 /** Resolves the domain tag from a per-call options object without copying it. @internal */
-export function _getDST(
-  fallback: TArg<AsciiOrBytes>,
-  options?: TArg<H2CDSTOpts>
-): TArg<AsciiOrBytes> {
+export function _getDST(fallback: AsciiOrBytes, options?: H2CDSTOpts): AsciiOrBytes {
   if (options === undefined) return fallback;
   aobject(options, 'options');
   const dst = _getOwnOption(options, 'DST');
@@ -459,7 +452,7 @@ export function _getDST(
  * @throws If the flag is inherited. {@link TypeError}
  * @internal
  */
-export function _getAllowEmptyDST(options?: TArg<H2CDSTOpts>): boolean | undefined {
+export function _getAllowEmptyDST(options?: H2CDSTOpts): boolean | undefined {
   return options === undefined ? undefined : _getOwnOption(options, 'allowEmptyDST');
 }
 
@@ -493,7 +486,7 @@ export function _getAllowEmptyDST(options?: TArg<H2CDSTOpts>): boolean | undefin
 export function createHasher<PC extends PC_ANY>(
   Point: PC,
   mapToCurve: MapToCurve<PC_F<PC>>,
-  defaults: TArg<H2COpts & { encodeDST?: AsciiOrBytes }>
+  defaults: H2COpts & { encodeDST?: AsciiOrBytes }
 ): H2CHasher<PC> {
   if (typeof mapToCurve !== 'function') throw new Error('mapToCurve() must be defined');
   validateObject(defaults, {}, { allowEmptyDST: 'boolean' });
@@ -501,21 +494,21 @@ export function createHasher<PC extends PC_ANY>(
   // curve families, so this helper only checks the hooks it can validate cheaply. Misconfigured
   // suites fail later when hashing first touches Point.fromAffine / Point.ZERO / clearCofactor().
   const copyDST = <T>(dst: T): T => (isBytes(dst) ? (copyBytes(dst) as T) : dst);
-  const snapshot = (src: TArg<H2COpts & { encodeDST?: AsciiOrBytes }>): TRet<H2CDefaults> =>
+  const snapshot = (src: H2COpts & { encodeDST?: AsciiOrBytes }): H2CDefaults =>
     Object.freeze({
       ...src,
       DST: copyDST(_getOwnOption(src, 'DST')),
       ...(_getOwnOption(src, 'encodeDST') === undefined
         ? {}
         : { encodeDST: copyDST(_getOwnOption(src, 'encodeDST')) }),
-    }) as TRet<H2CDefaults>;
+    });
   // Keep one private defaults snapshot for actual hashing and expose fresh
   // detached snapshots via the public getter.
   // Otherwise a caller could mutate `hasher.defaults.DST` in place and poison
   // the singleton hasher for every other consumer in the same process.
   const safeDefaults = snapshot(defaults);
   // Copy only DST and its opt-in so per-call options cannot replace suite parameters.
-  const dstOverride = (fallback: TArg<AsciiOrBytes>, options?: TArg<H2CDSTOpts>) => {
+  const dstOverride = (fallback: AsciiOrBytes, options?: H2CDSTOpts) => {
     const DST = _getDST(fallback, options);
     const allowEmptyDST = _getAllowEmptyDST(options);
     return {
@@ -541,14 +534,14 @@ export function createHasher<PC extends PC_ANY>(
     },
     Point,
 
-    hashToCurve(msg: TArg<Uint8Array>, options?: TArg<H2CDSTOpts>): PC_P<PC> {
+    hashToCurve(msg: Uint8Array, options?: H2CDSTOpts): PC_P<PC> {
       const opts = { ...safeDefaults, ...dstOverride(safeDefaults.DST, options) };
       const u = hash_to_field(msg, 2, opts);
       const u0 = map(u[0]);
       const u1 = map(u[1]);
       return clear(u0.add(u1) as PC_P<PC>);
     },
-    encodeToCurve(msg: TArg<Uint8Array>, options?: TArg<H2CDSTOpts>): PC_P<PC> {
+    encodeToCurve(msg: Uint8Array, options?: H2CDSTOpts): PC_P<PC> {
       const encodeDST = _getOwnOption(safeDefaults, 'encodeDST');
       const opts = {
         ...safeDefaults,
@@ -577,7 +570,7 @@ export function createHasher<PC extends PC_ANY>(
     // hash_to_scalar can produce 0: https://www.rfc-editor.org/errata/eid8393
     // RFC 9380, draft-irtf-cfrg-bbs-signatures-08. Default scalar DST is the shared generic
     // `HashToScalar-` prefix above unless the caller overrides it per invocation.
-    hashToScalar(msg: TArg<Uint8Array>, options?: TArg<H2CDSTOpts>): bigint {
+    hashToScalar(msg: Uint8Array, options?: H2CDSTOpts): bigint {
       // @ts-ignore
       const N = Point.Fn.ORDER;
       const opts = { ...safeDefaults, ...dstOverride(_DST_scalar, options), p: N, m: 1 };
@@ -607,7 +600,7 @@ export function createHasher<PC extends PC_ANY>(
  * ```
  */
 export function SWUFpSqrtRatio<T>(
-  Fp: TArg<IField<T>>,
+  Fp: IField<T>,
   Z: T
 ): (u: T, v: T) => { isValid: boolean; value: T } {
   // Fail with the usual field-shape error before touching pow/cmov on malformed field shims.
@@ -707,7 +700,7 @@ export function SWUFpSqrtRatio<T>(
  * ```
  */
 export function mapToCurveSimpleSWU<T>(
-  Fp: TArg<IField<T>>,
+  Fp: IField<T>,
   opts: {
     A: T;
     B: T;
