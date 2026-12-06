@@ -176,6 +176,15 @@ function createKeyUtils(
   getEcdhPublicKey?: WebCryptoBaseCurve['getPublicKey']
 ) {
   const secUsage: KeyUsage[] = derive ? ['deriveBits'] : ['sign'];
+  const crv = typeof algo === 'string' ? algo : algo.namedCurve;
+  // WebCrypto must reject a JWK whose `crv` differs from the import curve, but Deno (2.x) skips
+  // that check for EC keys and would import e.g. a `crv: 'P-384'` JWK as P-256. Enforce it here.
+  const checkJwk = (key: Key, format: WebCryptoFormat): void => {
+    if (format !== TYPE_JWK || !key || typeof key !== 'object' || isBytes(key)) return;
+    const keyCrv = _getOwnOption(key as JsonWebKey, 'crv');
+    if (keyCrv !== undefined && keyCrv !== crv)
+      throw new Error(`invalid JWK: crv ${String(keyCrv)} does not match ${crv}`);
+  };
   const pubUsage: KeyUsage[] = derive ? [] : ['verify'];
   // Return Uint8Array instead of ArrayBuffer
   const arrBufToU8 = (res: Key, format: WebCryptoFormat): JsonWebKey | Uint8Array<ArrayBuffer> =>
@@ -184,6 +193,7 @@ function createKeyUtils(
     async import(key: Key, format: WebCryptoFormat): Promise<CryptoKey> {
       // For sign/verify wrappers we pass caller-provided JWK metadata through unchanged and let
       // WebCrypto enforce mismatched `key_ops` / extractability instead of normalizing it here.
+      checkJwk(key, format);
       const keyi: CryptoKey = await getSubtle().importKey(format, key, algo, true, pubUsage);
       assertType('public', keyi);
       return keyi;
@@ -225,6 +235,7 @@ function createKeyUtils(
         // material as usable for both sign and derive, so JWK imported through the derive path
         // must rewrite `key_ops` or WebCrypto refuses otherwise-correct keys exported by keygen.
         if (derive && format === TYPE_JWK) key = { ...key, key_ops: secUsage };
+        checkJwk(key, format);
         keyi = await crypto.importKey(format, key, algo, true, secUsage);
       }
       assertType('private', keyi);
@@ -270,6 +281,7 @@ function createKeyUtils(
       const subtle = getSubtle();
       const nativeDerive = typeof subtle.getPublicKey === 'function';
       const extractable = !nativeDerive && _getOwnOption(key, 'ext') !== false;
+      checkJwk(key, TYPE_JWK);
       const privateKey = await subtle.importKey(TYPE_JWK, key, algo, extractable, secUsage);
       assertType('private', privateKey);
       if (nativeDerive) {
