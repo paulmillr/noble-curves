@@ -173,8 +173,10 @@ describe('ECDSA', () => {
       throws(() => secp256k1.verify(compact, msg, publicKey, opts), TypeError);
       throws(() => secp256k1.recoverPublicKey(sig, msg, opts), TypeError);
     }
-    // Object.assign() runs the __proto__ setter: no own keys, inherited prehash
-    const fromJson = Object.assign({}, JSON.parse('{"__proto__":{"prehash":false}}'));
+    // JSON-parsed __proto__ used as a prototype: no own keys, inherited prehash.
+    // Set explicitly: Deno disables the Object.prototype.__proto__ setter that Object.assign() uses.
+    const parsed = JSON.parse('{"__proto__":{"prehash":false}}');
+    const fromJson = Object.setPrototypeOf({}, parsed['__proto__']);
     eql(Object.keys(fromJson), []);
     throws(() => secp256k1.verify(compact, msg, publicKey, fromJson), TypeError);
     eql(secp256k1.verify(compact, msg, publicKey, Object.create(null)), true);
