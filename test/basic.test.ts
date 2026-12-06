@@ -128,6 +128,20 @@ describe('createCurve', () => {
     eql(EPoint.BASE.toAffine(), { x: 2n, y: 2n });
   });
 
+  it('doubles the P-256 generator with single-subtraction field addition', () => {
+    const field = p256.Point.Fp;
+    const Fp = Object.create(field, {
+      add: {
+        value(x: bigint, y: bigint) {
+          const sum = x + y;
+          return sum >= field.ORDER ? sum - field.ORDER : sum;
+        },
+      },
+    });
+    const Point = weierstrass(p256.Point.CURVE(), { Fp });
+    eql(Point.BASE.double().toAffine(), p256.Point.BASE.double().toAffine());
+  });
+
   it('falls back to unblinded multiply when RNG is unavailable', () => {
     const Point = weierstrass(p256.Point.CURVE(), {
       Fp: p256.Point.Fp,

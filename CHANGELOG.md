@@ -1,5 +1,9 @@
 # Changelog for noble-curves
 
+## 2.5.0
+
+Poseidon: Fixed grainGenConstants() to use the prime modulus’s bit length when generating round constants and the MDS matrix. This changes hashes for callers that regenerate constants with a padded field, such as BN254 with BITS: 256. To preserve existing hashes or match a deployed verifier that uses the old parameters, save both roundConstants and mds before upgrading and pass them explicitly to poseidon(). Default-width fields produce the same hashes as before.
+
 ## 2.4.0 (2026-08-27)
 
 - Harden FROST distributed key generation against round-one transcript substitution.

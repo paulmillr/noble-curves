@@ -630,6 +630,12 @@ export function weierstrass<T>(
   // the selection depends only on public curve constants.
   const b3 = Fp.mul(CURVE.b, _3n);
   const mulA = Fp.is0(CURVE.a) ? (_: T): T => Fp.ZERO : (x: T): T => Fp.mul(CURVE.a, x);
+  // NIST curves (P256, P384, P521) have a = -3, which allows dedicated RCB formulas
+  // (algorithms 4 and 6) that replace three a-multiplications with additions.
+  // Intermediate add/sub results there stay unreduced (addN/subN): the next mul reduces them anyway;
+  // only the final X3, Y3, Z3 are normalized.
+  const isAm3 = Fp.eql(CURVE.a, Fp.neg(Fp.mul(Fp.ONE, _3n)));
+  const B = CURVE.b;
   function weierstrassEquation(x: T): T {
     const x2 = Fp.sqr(x);
     const x3 = Fp.mul(x2, x);
@@ -820,6 +826,42 @@ export function weierstrass<T>(
     // Cost: 8M + 3S + 3*a + 2*b3 + 15add.
     double() {
       const { X: X1, Y: Y1, Z: Z1 } = this;
+      if (isAm3) {
+        // https://eprint.iacr.org/2015/1060, algorithm 6. Cost: 8M + 3S + 2*b + 21add.
+        let t0 = Fp.sqr(X1), t1 = Fp.sqr(Y1), t2 = Fp.sqr(Z1); // prettier-ignore
+        let t3 = Fp.mul(X1, Y1);
+        t3 = Fp.addN(t3, t3); // step 5
+        let Z3 = Fp.mul(X1, Z1);
+        Z3 = Fp.addN(Z3, Z3);
+        let Y3 = Fp.mul(B, t2);
+        Y3 = Fp.subN(Y3, Z3);
+        let X3 = Fp.addN(Y3, Y3); // step 10
+        Y3 = Fp.addN(X3, Y3);
+        X3 = Fp.subN(t1, Y3);
+        Y3 = Fp.addN(t1, Y3);
+        Y3 = Fp.mul(X3, Y3);
+        X3 = Fp.mul(X3, t3); // step 15
+        t3 = Fp.addN(t2, t2);
+        t2 = Fp.addN(t2, t3);
+        Z3 = Fp.mul(B, Z3);
+        Z3 = Fp.subN(Z3, t2);
+        Z3 = Fp.subN(Z3, t0); // step 20
+        t3 = Fp.addN(Z3, Z3);
+        Z3 = Fp.addN(Z3, t3);
+        t3 = Fp.addN(t0, t0);
+        t0 = Fp.addN(t3, t0);
+        t0 = Fp.subN(t0, t2); // step 25
+        t0 = Fp.mul(t0, Z3);
+        Y3 = Fp.add(Y3, t0);
+        t0 = Fp.mul(Y1, Z1);
+        t0 = Fp.addN(t0, t0);
+        Z3 = Fp.mul(t0, Z3); // step 30
+        X3 = Fp.sub(X3, Z3);
+        Z3 = Fp.mul(t0, t1);
+        Z3 = Fp.add(Z3, Z3);
+        Z3 = Fp.add(Z3, Z3);
+        return new Point(X3, Y3, Z3);
+      }
       let X3 = Fp.ZERO, Y3 = Fp.ZERO, Z3 = Fp.ZERO; // prettier-ignore
       let t0 = Fp.mul(X1, X1); // step 1
       let t1 = Fp.mul(Y1, Y1);
@@ -863,6 +905,51 @@ export function weierstrass<T>(
       aprjpoint(other);
       const { X: X1, Y: Y1, Z: Z1 } = this;
       const { X: X2, Y: Y2, Z: Z2 } = other;
+      if (isAm3) {
+        // https://eprint.iacr.org/2015/1060, algorithm 4. Cost: 12M + 2*b + 29add.
+        let t0 = Fp.mul(X1, X2), t1 = Fp.mul(Y1, Y2), t2 = Fp.mul(Z1, Z2); // prettier-ignore
+        let t3 = Fp.addN(X1, Y1);
+        let t4 = Fp.addN(X2, Y2); // step 5
+        t3 = Fp.mul(t3, t4);
+        t4 = Fp.addN(t0, t1);
+        t3 = Fp.subN(t3, t4);
+        t4 = Fp.addN(Y1, Z1);
+        let X3 = Fp.addN(Y2, Z2); // step 10
+        t4 = Fp.mul(t4, X3);
+        X3 = Fp.addN(t1, t2);
+        t4 = Fp.subN(t4, X3);
+        X3 = Fp.addN(X1, Z1);
+        let Y3 = Fp.addN(X2, Z2); // step 15
+        X3 = Fp.mul(X3, Y3);
+        Y3 = Fp.addN(t0, t2);
+        Y3 = Fp.subN(X3, Y3);
+        let Z3 = Fp.mul(B, t2);
+        X3 = Fp.subN(Y3, Z3); // step 20
+        Z3 = Fp.addN(X3, X3);
+        X3 = Fp.addN(X3, Z3);
+        Z3 = Fp.subN(t1, X3);
+        X3 = Fp.addN(t1, X3);
+        Y3 = Fp.mul(B, Y3); // step 25
+        t1 = Fp.addN(t2, t2);
+        t2 = Fp.addN(t1, t2);
+        Y3 = Fp.subN(Y3, t2);
+        Y3 = Fp.subN(Y3, t0);
+        t1 = Fp.addN(Y3, Y3); // step 30
+        Y3 = Fp.addN(t1, Y3);
+        t1 = Fp.addN(t0, t0);
+        t0 = Fp.addN(t1, t0);
+        t0 = Fp.subN(t0, t2);
+        t1 = Fp.mul(t4, Y3); // step 35
+        t2 = Fp.mul(t0, Y3);
+        Y3 = Fp.mul(X3, Z3);
+        Y3 = Fp.add(Y3, t2);
+        X3 = Fp.mul(t3, X3);
+        X3 = Fp.sub(X3, t1); // step 40
+        Z3 = Fp.mul(t4, Z3);
+        t1 = Fp.mul(t3, t0);
+        Z3 = Fp.add(Z3, t1);
+        return new Point(X3, Y3, Z3);
+      }
       let X3 = Fp.ZERO, Y3 = Fp.ZERO, Z3 = Fp.ZERO; // prettier-ignore
       let t0 = Fp.mul(X1, X2); // step 1
       let t1 = Fp.mul(Y1, Y2);

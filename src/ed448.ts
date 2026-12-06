@@ -176,7 +176,7 @@ function toMontgomery(point: EdwardsPoint): Uint8Array<ArrayBuffer> {
 function toMontgomerySecret(secretKey: Uint8Array): Uint8Array<ArrayBuffer> {
   const size = ed448_Point.Fp.BYTES;
   abytes(secretKey, size);
-  return adjustScalarBytes(shake256_114(secretKey.subarray(0, size))).subarray(0, 56);
+  return adjustScalarBytes(shake256_114(secretKey.subarray(0, size))).slice(0, 56);
 }
 
 // SHAKE256(dom4(phflag,context)||x, 114)

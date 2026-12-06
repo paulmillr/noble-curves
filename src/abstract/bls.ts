@@ -899,7 +899,10 @@ function createBlsSig<P, S>(
           if (keys.length > 1 && groupPublicKey.is0()) {
             if (msg.is0()) return false;
             msg.assertValidity();
-            continue; // Valid keys can cancel, leaving a neutral pairing term.
+            // Valid keys can cancel, leaving a neutral pairing term. This matches blst
+            // `aggregate_verify`: it pairs every (pk, msg) separately, rejects only
+            // infinite / out-of-subgroup keys, so pk and -pk on the same message cancel there too.
+            continue;
           }
           paired.push(pair(groupPublicKey, msg));
         }
@@ -915,11 +918,11 @@ function createBlsSig<P, S>(
       aNonEmpty(publicKeys);
       publicKeys = publicKeys.map((pub) => normPub(pub));
       const sum = (publicKeys as PubPoint[]).reduce((acc, p) => acc.add(p), PubPoint.ZERO);
+      // Validate before canonicalizing, so malformed (X != 0, Y, 0) inputs are still rejected.
+      sum.assertValidity();
       // A sum at infinity, such as P + (-P), is a non-canonical projective zero:
       // return the canonical ZERO, which encodes as the infinity point.
-      const agg = sum.is0() ? PubPoint.ZERO : sum;
-      agg.assertValidity();
-      return agg;
+      return sum.is0() ? PubPoint.ZERO : sum;
     },
 
     // Adds a bunch of signature points together.
@@ -928,10 +931,9 @@ function createBlsSig<P, S>(
       aNonEmpty(signatures);
       signatures = signatures.map((sig) => normSig(sig));
       const sum = (signatures as SigPoint[]).reduce((acc, s) => acc.add(s), SigPoint.ZERO);
-      // Same canonical ZERO as in aggregatePublicKeys.
-      const agg = sum.is0() ? SigPoint.ZERO : sum;
-      agg.assertValidity();
-      return agg;
+      // Same validate-then-canonicalize order as in aggregatePublicKeys.
+      sum.assertValidity();
+      return sum.is0() ? SigPoint.ZERO : sum;
     },
 
     hash(messageBytes: Uint8Array, DST?: string | Uint8Array): SigPoint {

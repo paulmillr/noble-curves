@@ -138,7 +138,7 @@ function toMontgomery(point: EdwardsPoint): Uint8Array<ArrayBuffer> {
 function toMontgomerySecret(secretKey: Uint8Array): Uint8Array<ArrayBuffer> {
   const size = ed25519_Point.Fp.BYTES;
   abytes(secretKey, size);
-  return adjustScalarBytes(sha512(secretKey.subarray(0, size))).subarray(0, size);
+  return adjustScalarBytes(sha512(secretKey.subarray(0, size))).slice(0, size);
 }
 const Fn = /* @__PURE__ */ (() => ed25519_Point.Fn)();
 
