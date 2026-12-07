@@ -244,7 +244,7 @@ describe('secp256k1 static vectors', () => {
         } else if (test.result === 'invalid') {
           let failed = false;
           try {
-            const verified = secp.verify(sig, m, pubKey, { prehash: false });
+            const verified = secp.verify(sig, m, pubKey, { prehash: false, format: 'der' });
             if (!verified) failed = true;
           } catch (error) {
             failed = true;

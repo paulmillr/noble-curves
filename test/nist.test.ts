@@ -380,7 +380,7 @@ function runWycheproof(name, CURVE, group, index) {
     } else if (test.result === 'invalid') {
       let failed = false;
       try {
-        failed = !CURVE.verify(sig, m, pubR);
+        failed = !CURVE.verify(sig, m, pubR, { lowS: name === 'secp256k1', format: 'der' });
       } catch (error) {
         failed = true;
       }
@@ -425,7 +425,7 @@ describe('wycheproof ECDSA', () => {
         } else if (result === 'invalid') {
           let failed = false;
           try {
-            failed = !CURVE.verify(sig, m, pubKey.toBytes());
+            failed = !CURVE.verify(sig, m, pubKey.toBytes(), { lowS: hasLowS, format: 'der' });
           } catch (error) {
             failed = true;
           }
