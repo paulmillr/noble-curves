@@ -378,13 +378,9 @@ function runWycheproof(name, CURVE, group, index) {
         eql(verified, true, `${index}: verify invalid`);
       }
     } else if (test.result === 'invalid') {
-      let failed = false;
-      try {
-        failed = !CURVE.verify(sig, m, pubR, { lowS: name === 'secp256k1', format: 'der' });
-      } catch (error) {
-        failed = true;
-      }
-      eql(failed, true, `${index}: verify valid, must be invalid`);
+      // Malformed DER is decoded inside verify() and reported as false, so a throw here is a bug.
+      const verified = CURVE.verify(sig, m, pubR, { lowS: name === 'secp256k1', format: 'der' });
+      eql(verified, false, `${index}: verify valid, must be invalid`);
     } else throw new Error('unknown test result');
   }
 }
@@ -423,13 +419,8 @@ describe('wycheproof ECDSA', () => {
             eql(verified, true, `valid`);
           }
         } else if (result === 'invalid') {
-          let failed = false;
-          try {
-            failed = !CURVE.verify(sig, m, pubKey.toBytes(), { lowS: hasLowS, format: 'der' });
-          } catch (error) {
-            failed = true;
-          }
-          eql(failed, true, 'invalid');
+          const verified = CURVE.verify(sig, m, pubKey.toBytes(), { lowS: hasLowS, format: 'der' });
+          eql(verified, false, 'invalid');
         } else throw new Error('unknown test result');
       }
     }
