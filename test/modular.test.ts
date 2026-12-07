@@ -1,6 +1,7 @@
 import { describe, it } from '@paulmillr/jsbt/test.js';
 import * as fc from '@paulmillr/jsbt/random.js';
 import { deepStrictEqual as eql, throws } from 'node:assert';
+import { isDeepStrictEqual } from 'node:util';
 import * as mod from '../src/abstract/modular.ts';
 import { Field } from '../src/abstract/modular.ts';
 import { bls12_381 } from '../src/bls12-381.ts';
@@ -149,8 +150,10 @@ for (const c in FIELDS) {
           fc.property(FC_BIGINT, FC_BIGINT, (num1, num2) => {
             const a = create(num1);
             const b = create(num2);
-            eql(Fp.eql(a, b), num1 === num2, l('eql(a, b) follows source equality'));
-            eql(Fp.eql(b, a), num1 === num2, l('eql(b, a) follows source equality'));
+            // Fp2+ inputs are arrays: compare structurally, not by reference
+            const same = isDeepStrictEqual(num1, num2);
+            eql(Fp.eql(a, b), same, l('eql(a, b) follows source equality'));
+            eql(Fp.eql(b, a), same, l('eql(b, a) follows source equality'));
           })
         );
       });
