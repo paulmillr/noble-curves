@@ -10,6 +10,6 @@ jobs:
     with:
       npm-task: test:slow
   fuzz:
-    uses: paulmillr/cryptofuzz/.github/workflows/noble-commit-fuzz.yml@fd02063c33d23ec8f0d06f5d9a06dd962e7e317f
+    uses: paulmillr/cryptofuzz/.github/workflows/noble-commit-fuzz.yml@e1fb87895ed6576be6eed81cebf4947dff19a0aa
     with:
       ref: ${{ github.sha }}
