@@ -10,7 +10,7 @@ import * as fc from '@paulmillr/jsbt/random.js';
 import { deepStrictEqual as eql, throws } from 'node:assert';
 import { E448, ed448, ed448ph, x448 } from '../src/ed448.ts';
 import { asciiToBytes, bytesToNumberLE, numberToBytesLE } from '../src/utils.ts';
-import { json, jsonGZ } from './utils.ts';
+import { expectVerifyFalse, json, jsonGZ } from './utils.ts';
 
 const addPToEncoding = (Point: typeof ed448.Point, bytes: Uint8Array): Uint8Array => {
   const out = bytes.slice();
@@ -269,13 +269,11 @@ describe('ed448', () => {
             eql(hex(ed.sign(bytes(v.msg), bytes(key.sk))), v.sig, index);
             eql(ed.verify(bytes(v.sig), bytes(v.msg), bytes(key.pk)), true, index);
           } else if (v.result === 'invalid') {
-            let failed = false;
-            try {
-              failed = !ed.verify(bytes(v.sig), bytes(v.msg), bytes(key.pk));
-            } catch (error) {
-              failed = true;
-            }
-            eql(failed, true, index);
+            expectVerifyFalse(
+              () => ed.verify(bytes(v.sig), bytes(v.msg), bytes(key.pk)),
+              /^"signature" expected Uint8Array of length \d+, got length=/,
+              index
+            );
           } else throw new Error('unknown test result');
         }
       }
@@ -296,13 +294,11 @@ describe('ed448', () => {
           if (v.result === 'valid' || v.result === 'acceptable') {
             eql(ed.verify(bytes(v.sig), bytes(v.msg), bytes(key.pk)), true, index);
           } else if (v.result === 'invalid') {
-            let failed = false;
-            try {
-              failed = !ed.verify(bytes(v.sig), bytes(v.msg), bytes(key.pk));
-            } catch (error) {
-              failed = true;
-            }
-            eql(failed, true, index);
+            expectVerifyFalse(
+              () => ed.verify(bytes(v.sig), bytes(v.msg), bytes(key.pk)),
+              /^"signature" expected Uint8Array of length \d+, got length=/,
+              index
+            );
           } else throw new Error('unknown test result');
         }
       }

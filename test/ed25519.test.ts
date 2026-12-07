@@ -9,7 +9,7 @@ import { describe, it } from '@paulmillr/jsbt/test.js';
 import * as fc from '@paulmillr/jsbt/random.js';
 import { deepStrictEqual as eql, strictEqual, throws } from 'node:assert';
 import { ed25519 as ed, ED25519_TORSION_SUBGROUP, numberToBytesLE } from './ed25519.helpers.ts';
-import { getTypeTestsNonUi8a, json, jsonGZ, txt } from './utils.ts';
+import { expectVerifyFalse, getTypeTestsNonUi8a, json, jsonGZ, txt } from './utils.ts';
 
 // Any changes to the file will need to be aware of the fact
 // the file is shared between noble-curves and noble-ed25519.
@@ -435,13 +435,11 @@ describe('ed25519', () => {
           eql(hex(ed.sign(bytes(v.msg), bytes(key.sk))), v.sig, comment);
           eql(ed.verify(bytes(v.sig), bytes(v.msg), bytes(key.pk)), true, comment);
         } else if (v.result === 'invalid') {
-          let failed = false;
-          try {
-            failed = !ed.verify(v.sig, v.msg, key.pk);
-          } catch (error) {
-            failed = true;
-          }
-          eql(failed, true, comment);
+          expectVerifyFalse(
+            () => ed.verify(bytes(v.sig), bytes(v.msg), bytes(key.pk)),
+            /^"signature" expected Uint8Array of length \d+, got length=/,
+            comment
+          );
         } else throw new Error('unknown test result');
       }
     }
@@ -464,13 +462,11 @@ describe('ed25519', () => {
         if (v.result === 'valid' || v.result === 'acceptable') {
           eql(ed.verify(bytes(v.sig), bytes(v.msg), bytes(key.pk), opts), true, comment);
         } else if (v.result === 'invalid') {
-          let failed = false;
-          try {
-            failed = !ed.verify(bytes(v.sig), bytes(v.msg), bytes(key.pk), opts);
-          } catch (error) {
-            failed = true;
-          }
-          eql(failed, true, comment);
+          expectVerifyFalse(
+            () => ed.verify(bytes(v.sig), bytes(v.msg), bytes(key.pk), opts),
+            /^"signature" expected Uint8Array of length \d+, got length=/,
+            comment
+          );
         } else throw new Error('unknown test result');
       }
     }

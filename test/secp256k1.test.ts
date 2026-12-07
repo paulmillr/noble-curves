@@ -242,14 +242,7 @@ describe('secp256k1 static vectors', () => {
             eql(verified, true, 'sig should have low s');
           }
         } else if (test.result === 'invalid') {
-          let failed = false;
-          try {
-            const verified = secp.verify(sig, m, pubKey, { prehash: false, format: 'der' });
-            if (!verified) failed = true;
-          } catch (error) {
-            failed = true;
-          }
-          eql(failed, true);
+          eql(secp.verify(sig, m, pubKey, { prehash: false, format: 'der' }), false);
         } else {
           eql(false, true);
         }

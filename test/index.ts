@@ -24,6 +24,7 @@ import './options.test.ts';
 import './montgomery.test.ts';
 import './nist.test.ts';
 import './poseidon.test.ts';
+import './property.test.ts';
 import './rfc9380-hash-to-curve.test.ts';
 import './rfc9496-ristretto-decaf.test.ts';
 import './rfc9497-oprf.test.ts';

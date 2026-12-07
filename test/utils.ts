@@ -107,3 +107,19 @@ export function deepHexToBytes(val) {
   }
   return val;
 }
+
+/**
+ * Asserts that an invalid test vector is rejected by `verify` returning false. A throw is accepted
+ * only if its message matches `allowedThrow` (e.g. wrong signature length, which is API misuse).
+ * Any other exception fails the test instead of passing as a rejection.
+ */
+export function expectVerifyFalse(fn: () => boolean, allowedThrow: RegExp, msg?: string) {
+  let res: boolean;
+  try {
+    res = fn();
+  } catch (e) {
+    if (e instanceof Error && allowedThrow.test(e.message)) return;
+    throw e;
+  }
+  if (res !== false) throw new Error(`expected verify() === false, got ${res}: ${msg}`);
+}
