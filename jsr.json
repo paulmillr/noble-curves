@@ -1,6 +1,6 @@
 {
   "name": "@noble/curves",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "exports": {
     ".": "./src/index.ts",
     "./abstract/bls.js": "./src/abstract/bls.ts",
@@ -27,7 +27,7 @@
     "./webcrypto.js": "./src/webcrypto.ts"
   },
   "imports": {
-    "@noble/hashes": "jsr:@noble/hashes@2.4.0"
+    "@noble/hashes": "jsr:@noble/hashes@2.5.0"
   },
   "publish": {
     "include": [
