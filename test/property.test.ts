@@ -214,8 +214,21 @@ function nodeOkpKeyPair(crv: string, secret: Uint8Array, pub: Uint8Array) {
   return { privateKey, publicKey: createPublicKey(privateKey) };
 }
 
+// Bun 1.4 node:crypto has no Ed448/X448, so only cross-check curves the runtime can import.
+function nodeOkpWorks(info: { curve: any; jwkCurve: string; keyLen: number }): boolean {
+  try {
+    const sk = new Uint8Array(info.keyLen).fill(1);
+    nodeOkpKeyPair(info.jwkCurve, sk, info.curve.getPublicKey(sk));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 describe('property', () => {
   if (!isDeno && NODE_CURVES.has('prime256v1')) {
+    const NODE_EDWARDS = EDWARDS_CURVES.filter(nodeOkpWorks);
+    const NODE_MONTGOMERY = MONTGOMERY_CURVES.filter(nodeOkpWorks);
     it('Node node:crypto differential: Weierstrass & Montgomery ECDH + raw pubkey validation', () => {
       const supported = WEIERSTRASS_CURVES.filter((c) => NODE_CURVES.has(c.nodeName));
       fc.assert(
@@ -268,7 +281,7 @@ describe('property', () => {
       // Montgomery X25519 / X448 vs Node JWK diffieHellman
       fc.assert(
         fc.property(
-          fc.constantFrom(...MONTGOMERY_CURVES),
+          fc.constantFrom(...NODE_MONTGOMERY),
           fc.bytes({ minLength: 56, maxLength: 56 }),
           fc.bytes({ minLength: 56, maxLength: 56 }),
           fc.int({ min: 0, max: 3 }),
@@ -381,7 +394,7 @@ describe('property', () => {
       // Ed25519 / Ed448 bidirectional interop + ZIP-215 superset invariant under raw corruption
       fc.assert(
         fc.property(
-          fc.constantFrom(...EDWARDS_CURVES),
+          fc.constantFrom(...NODE_EDWARDS),
           fc.bytes({ minLength: 57, maxLength: 57 }),
           fc.bytes({ minLength: 0, maxLength: 128 }),
           fc.constantFrom(0, 1, 2, 3),
