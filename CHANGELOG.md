@@ -1,8 +1,18 @@
 # Changelog for noble-curves
 
-## 2.5.0
+## 2.5.0 (2026-12-07)
 
-Poseidon: Fixed grainGenConstants() to use the prime modulus’s bit length when generating round constants and the MDS matrix. This changes hashes for callers that regenerate constants with a padded field, such as BN254 with BITS: 256. To preserve existing hashes or match a deployed verifier that uses the old parameters, save both roundConstants and mds before upgrading and pass them explicitly to poseidon(). Default-width fields produce the same hashes as before.
+- P-256, P-384 and P-521: 20-25% speed-up of all operations; use special formulas from 2015/1060
+- Hash-to-curve: new `allowEmptyDST` option accepts an empty DST, which RFC 9380 forbids but blst accepts. Cardano's `bls12_381_G{1,2}_hashToGroup` builtins depend on it. The default stays strict. Thanks @nau (#260).
+- Fix many minor issues, reported by Anthropic and GLM Openvuln (nothing high-severity).
+
+Behavior changes
+
+- Poseidon: Fixed grainGenConstants() to use the prime modulus’s bit length when generating round constants and the MDS matrix. This changes hashes for callers that regenerate constants with a padded field, such as BN254 with BITS: 256. To preserve existing hashes or match a deployed verifier that uses the old parameters, save both roundConstants and mds before upgrading and pass them explicitly to poseidon(). Default-width fields produce the same hashes as before.
+- BLS: `aggregatePublicKeys` and `aggregateSignatures` return the infinity point when the inputs sum to zero (e.g. `P + -P`), as the BLS draft requires, instead of throwing. Malformed inputs are still rejected. Thanks @tcoratger (#262).
+- BLS: when aggregate verification groups keys by message, each key is validated first, so an invalid key cannot disappear in the sum.
+- **TypeScript 5.7+ is required**. Inputs are typed as `Uint8Array`, outputs as `Uint8Array<ArrayBuffer>`. Internal use of `TArg` / `TRet` was dropped; the types remain exported.
+- Ed25519ctx: signing and verification reject an empty context, as RFC 8032 requires.
 
 ## 2.4.0 (2026-08-27)
 

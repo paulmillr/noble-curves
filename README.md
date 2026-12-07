@@ -713,46 +713,46 @@ The generation is deferred until any method (pubkey, sign, verify) is called.
 User can force precompute generation by manually calling `Point.BASE.precompute(windowSize, false)`.
 Check out the source code.
 
-Benchmark results on Apple M4:
+Benchmark results on Apple M5:
 
 ```
 # algorithm=getPublicKey
-ed25519                    7,299 ops/sec · 137 μs/op
-secp256k1                  4,872 ops/sec · 205 μs/op · -1.5x
-p256                       4,724 ops/sec · 212 μs/op · -1.5x
-bls12_381 (long, G2 sig)   3,466 ops/sec · 288 μs/op · -2.1x
-ed448                      3,224 ops/sec · 310 μs/op · -2.3x
-p384                       2,185 ops/sec · 458 μs/op · -3.3x
-p521                       1,221 ops/sec · 819 μs/op · -6x
-bls12_381 (short, G1 sig)  1,070 ops/sec · 934 μs/op · -6.8x
+ed25519                    8,681 ops/sec · 115 μs/op
+p256                       7,085 ops/sec · 141 μs/op · -1.2x
+secp256k1                  5,962 ops/sec · 168 μs/op · -1.5x
+bls12_381 (long, G2 sig)   4,197 ops/sec · 238 μs/op · -2.1x
+ed448                      3,693 ops/sec · 271 μs/op · -2.4x
+p384                       3,174 ops/sec · 315 μs/op · -2.7x
+p521                       1,836 ops/sec · 545 μs/op · -4.7x
+bls12_381 (short, G1 sig)  1,285 ops/sec · 778 μs/op · -6.8x
 
 # algorithm=sign
-secp256k1                  4,217 ops/sec · 237 μs/op
-p256                       4,116 ops/sec · 243 μs/op · ≈
-ed25519                    3,536 ops/sec · 283 μs/op · -1.2x
-p384                       1,992 ops/sec · 502 μs/op · -2.1x
-ed448                      1,577 ops/sec · 634 μs/op · -2.7x
-p521                       1,131 ops/sec · 884 μs/op · -3.7x
-bls12_381 (short, G1 sig)  417 ops/sec · 2.39 ms/op · -10x
-bls12_381 (long, G2 sig)   112 ops/sec · 8.88 ms/op · -37x
+p256                       6,073 ops/sec · 165 μs/op
+secp256k1                  5,006 ops/sec · 200 μs/op · -1.2x
+ed25519                    4,371 ops/sec · 229 μs/op · -1.4x
+p384                       2,762 ops/sec · 362 μs/op · -2.2x
+ed448                      1,805 ops/sec · 554 μs/op · -3.4x
+p521                       1,657 ops/sec · 603 μs/op · -3.7x
+bls12_381 (short, G1 sig)  470 ops/sec · 2.13 ms/op · -13x
+bls12_381 (long, G2 sig)   134 ops/sec · 7.45 ms/op · -45x
 
 # algorithm=verify
-ed25519                    1,504 ops/sec · 665 μs/op
-secp256k1                  1,352 ops/sec · 739 μs/op · -1.1x
-p256                       917 ops/sec · 1.09 ms/op · -1.6x
-ed448                      546 ops/sec · 1.83 ms/op · -2.8x
-p384                       381 ops/sec · 2.62 ms/op · -3.9x
-p521                       187 ops/sec · 5.34 ms/op · -8x
-bls12_381 (short, G1 sig)  100 ops/sec · 9.98 ms/op · -15x
-bls12_381 (long, G2 sig)   77 ops/sec · 12.9 ms/op · -19x
+ed25519                    1,817 ops/sec · 550 μs/op
+secp256k1                  1,606 ops/sec · 622 μs/op · -1.1x
+p256                       1,375 ops/sec · 727 μs/op · -1.3x
+ed448                      626 ops/sec · 1.6 ms/op · -2.9x
+p384                       533 ops/sec · 1.87 ms/op · -3.4x
+p521                       275 ops/sec · 3.63 ms/op · -6.6x
+bls12_381 (short, G1 sig)  118 ops/sec · 8.46 ms/op · -15x
+bls12_381 (long, G2 sig)   91 ops/sec · 11 ms/op · -20x
 
 # algorithm=getSharedSecret
-ed25519                    1,695 ops/sec · 590 μs/op
-secp256k1                  763 ops/sec · 1.31 ms/op · -2.2x
-p256                       737 ops/sec · 1.36 ms/op · -2.3x
-ed448                      599 ops/sec · 1.67 ms/op · -2.8x
-p384                       326 ops/sec · 3.06 ms/op · -5.2x
-p521                       176 ops/sec · 5.68 ms/op · -9.6x
+ed25519                    2,093 ops/sec · 478 μs/op
+p256                       1,095 ops/sec · 913 μs/op · -1.9x
+secp256k1                  939 ops/sec · 1.06 ms/op · -2.2x
+ed448                      705 ops/sec · 1.42 ms/op · -3x
+p384                       463 ops/sec · 2.16 ms/op · -4.5x
+p521                       258 ops/sec · 3.88 ms/op · -8.1x
 ```
 
 ## Upgrading
