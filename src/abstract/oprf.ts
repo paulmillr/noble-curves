@@ -599,9 +599,15 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): OPR
     const blinded = inputPoint.multiply(blind);
     return { blind: Fn.toBytes(blind), blinded: blinded.toBytes() } as OPRFBlind;
   }
+  const secretScalar = (bytes: ScalarBytes) => {
+    const scalar = Fn.fromBytes(bytes);
+    // RFC 9497 §§2.1, 3.2.1: server secret keys must be non-zero scalars in [1, n - 1].
+    if (!Fn.isValidNot0(scalar)) throw new RangeError('secretKey must be non-zero');
+    return scalar;
+  };
   function evaluate(ctx: Bytes, secretKey: ScalarBytes, input: Bytes): Uint8Array<ArrayBuffer> {
     input = inputBytes('input', input);
-    const skS = Fn.fromBytes(secretKey);
+    const skS = secretScalar(secretKey);
     const inputPoint = hashToGroup(input, ctx);
     if (inputPoint.equals(Point.ZERO)) throw new Error('Input point at infinity');
     const unblinded = inputPoint.multiply(skS).toBytes();
@@ -612,7 +618,7 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): OPR
     deriveKeyPair: (seed: Bytes, keyInfo: Bytes) => deriveKeyPair(ctxOPRF, seed, keyInfo),
     blind: (input: Bytes, rng: RNG = randomBytes) => blind(ctxOPRF, input, rng),
     blindEvaluate(secretKey: ScalarBytes, blindedPoint: PointBytes): Uint8Array<ArrayBuffer> {
-      const skS = Fn.fromBytes(secretKey);
+      const skS = secretScalar(secretKey);
       const elm = wirePoint('blinded', blindedPoint);
       return elm.multiply(skS).toBytes() as Uint8Array<ArrayBuffer>;
     },
@@ -641,7 +647,7 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): OPR
       rng: RNG = randomBytes
     ): OPRFBlindEvalBatch {
       if (!Array.isArray(blinded)) throw new Error('expected array');
-      const skS = Fn.fromBytes(secretKey);
+      const skS = secretScalar(secretKey);
       const pkS = wirePoint('public key', publicKey);
       const blindedPoints = blinded.map((i) => wirePoint('blinded', i));
       const evaluated = blindedPoints.map((i) => i.multiply(skS));
@@ -717,7 +723,7 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): OPR
         rng: RNG = randomBytes
       ): OPRFBlindEvalBatch {
         if (!Array.isArray(blinded)) throw new Error('expected array');
-        const skS = Fn.fromBytes(secretKey);
+        const skS = secretScalar(secretKey);
         const t = Fn.add(skS, m);
         // "Hence, this error can be a signal for the server to replace its
         // private key". We throw inside; this should be impossible.
@@ -769,7 +775,7 @@ export function createOPRF<P extends CurvePoint<any, P>>(opts: OPRFOpts<P>): OPR
       },
       evaluate(secretKey: ScalarBytes, input: Bytes): Uint8Array<ArrayBuffer> {
         input = inputBytes('input', input);
-        const skS = Fn.fromBytes(secretKey);
+        const skS = secretScalar(secretKey);
         const inputPoint = hashToGroup(input, ctxPOPRF);
         if (inputPoint.equals(Point.ZERO)) throw new Error('Input point at infinity');
         const t = Fn.add(skS, m);
