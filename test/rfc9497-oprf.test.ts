@@ -404,6 +404,31 @@ describe('RFC-9497 (OPRF)', () => {
         'POPRF info copy'
       );
     });
+
+    it('rejects all-zero server secret keys in OPRF, VOPRF, and POPRF', () => {
+      const input = asciiToBytes('input');
+      const info = asciiToBytes('info');
+      for (const suite of Object.values(SUITES)) {
+        const zeroKey = new Uint8Array(suite.__tests.Fn.BYTES);
+        const { publicKey } = suite.oprf.generateKeyPair();
+        const oBlind = suite.oprf.blind(input);
+        const vBlind = suite.voprf.blind(input);
+        const pop = suite.poprf(info);
+        const pBlind = pop.blind(input, publicKey);
+
+        throws(() => suite.oprf.evaluate(zeroKey, input), RangeError);
+        throws(() => suite.oprf.blindEvaluate(zeroKey, oBlind.blinded), RangeError);
+        throws(() => suite.voprf.evaluate(zeroKey, input), RangeError);
+        throws(() => suite.voprf.blindEvaluate(zeroKey, publicKey, vBlind.blinded), RangeError);
+        throws(
+          () => suite.voprf.blindEvaluateBatch(zeroKey, publicKey, [vBlind.blinded]),
+          RangeError
+        );
+        throws(() => pop.evaluate(zeroKey, input), RangeError);
+        throws(() => pop.blindEvaluate(zeroKey, pBlind.blinded), RangeError);
+        throws(() => pop.blindEvaluateBatch(zeroKey, [pBlind.blinded]), RangeError);
+      }
+    });
   });
 
   for (const suite of Object.keys(SUITES)) {
