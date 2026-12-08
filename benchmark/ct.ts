@@ -11,7 +11,7 @@
  *                        HNP/lattice (Minerva-style) attack consumes. For X25519/X448 the scan
  *                        should read flat BECAUSE clamping fixes the top bit — this verifies it.
  *   - struct (VERDICT) : max |t| over full-size, structurally-varied (nonce-like) classes
- *                        (mid/top bit, alternating/nibble/byte patterns).
+ *                        (mid/top bit, Hamming weight, bit transitions, alternating/nibble/byte patterns).
  *   - degen            : classes involving degenerate scalars (1, 2, 3, n−1, n−2) that a uniform
  *                        secret hits with probability ~2^-BITS. Reported, but QUARANTINED from
  *                        the verdict — they detect shortcuts, not exploitable leaks.
@@ -514,11 +514,17 @@ export function runSecretKeyOperationCt(
     return best;
   }
 
+  const subBits = bitLen(order - 1n) - 1n;
+  const topVal = 1n << subBits;
+  const subMask = topVal - 1n;
   const one = fixed('one', 1n);
   const two = fixed('two', 2n);
   const three = fixed('three', 3n);
-  const topBit = fixed('top-bit', highestPowerOf2Below(order));
-  const midBit = fixed('mid-bit', highestPowerOf2Below(order) >> 1n);
+  const topBit = fixed('top-bit', topVal);
+  const midBit = fixed('mid-bit', topVal >> 1n);
+  const denseFull = fixed('dense-full', subMask);
+  const lowTransitions = fixed('low-transitions', subMask ^ ((1n << (subBits >> 1n)) - 1n));
+  const highTransitions = fixed('high-transitions', alternatingBits(subBits));
   const lowBit = fixed('low-bit', 1n << 7n);
   const nHalf = fixed('n-half', order >> 1n);
   const nMinus2 = fixed('n-minus-2', order - 2n);
@@ -548,6 +554,12 @@ export function runSecretKeyOperationCt(
     { name: 'near-order-vs-random', kind: 'degen', a: nMinus1, b: randomValid },
     // structural: full-size, nonce-like inputs — leaks here are the exploitable kind
     { name: 'mid-vs-top-bit', kind: 'struct', a: midBit, b: topBit },
+    // Same bit-length, ~same transitions (~1-2), extreme Hamming-weight contrast (1 vs ~BITS-1):
+    // catches bit-weight-dependent paths isolated from leading-zero bit-length.
+    { name: 'hamming-weight', kind: 'struct', a: midBit, b: denseFull },
+    // Same bit-length, ~50% Hamming weight, extreme adjacent-bit-transition contrast (1 vs ~BITS-2):
+    // catches Montgomery ladder cswap (`k_t XOR k_{t+1}`) and signed-window density leaks.
+    { name: 'bit-transitions', kind: 'struct', a: lowTransitions, b: highTransitions },
     {
       name: 'alternating-complement',
       kind: 'struct',
@@ -848,10 +860,17 @@ function repeated(byte: string, length: number): string {
   return out;
 }
 
-function highestPowerOf2Below(num: bigint): bigint {
+function bitLen(num: bigint): bigint {
   let bits = 0n;
-  for (let value = num - 1n; value > 0n; value >>= 1n) bits++;
-  return 1n << (bits - 1n);
+  for (let value = num; value > 0n; value >>= 1n) bits++;
+  return bits;
+}
+
+// Exact `bits`-wide alternating 1010... pattern (MSB = 1), guaranteed in [1, 2^bits).
+function alternatingBits(bits: bigint): bigint {
+  let value = 0n;
+  for (let i = bits - 1n; i >= 0n; i -= 2n) value |= 1n << i;
+  return value;
 }
 
 // ---------------------------------------------------------------------------
