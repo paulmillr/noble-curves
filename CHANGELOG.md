@@ -4,7 +4,7 @@
 
 - P-256, P-384 and P-521: 20-25% speed-up of all operations; use special formulas from 2015/1060
 - Hash-to-curve: new `allowEmptyDST` option accepts an empty DST, which RFC 9380 forbids but blst accepts. Cardano's `bls12_381_G{1,2}_hashToGroup` builtins depend on it. The default stays strict. Thanks @nau (#260).
-- Fix many minor issues, reported by Anthropic and GLM Openvuln (nothing high-severity).
+- Fix many minor issues, reported by Anthropic and GLM Openvuln (nothing high-severity)
 
 Behavior changes
 
