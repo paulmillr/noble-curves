@@ -12,7 +12,7 @@
     "@noble/hashes": "2.5.0"
   },
   "devDependencies": {
-    "@paulmillr/jsbt": "0.7.2",
+    "@paulmillr/jsbt": "0.7.3",
     "bismar": "0.1.9",
     "@types/node": "26.2.0",
     "prettier": "3.9.6",
