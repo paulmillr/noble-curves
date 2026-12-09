@@ -12,6 +12,7 @@ import {
   asafenumber,
   bitLen,
   bytesToHex,
+  bytesToNumberBE,
   bytesToNumberLE,
   concatBytes,
   copyBytes,
@@ -28,6 +29,7 @@ import {
   createCurveFields,
   createKeygen,
   normalizeZ,
+  probeRandomBytes,
   ScalarMultiplier,
   validatePointCons,
   type AffinePoint,
@@ -583,6 +585,274 @@ export function edwards(params: EdwardsOpts, extraOpts: EdwardsExtraOpts = {}): 
     return [X, Y, Z, T];
   }
 
+  const CURVE_ORDER = CURVE.n;
+  const ctBlindRng =
+    Fn.BITS >= 64 && (CURVE_ORDER & _1n) === _1n ? probeRandomBytes(randomBytes, 16) : undefined;
+  let baseHasPrimeOrder: boolean | undefined;
+  function isPrimeOrderPoint(point: Point): boolean {
+    if (cofactor === _1n) return true;
+    if (point !== Point.BASE) return false;
+    if (baseHasPrimeOrder === undefined) {
+      const [X, Y, Z] = edWalkUnsafe([Point.BASE], [CURVE_ORDER], 4);
+      baseHasPrimeOrder = Fp.is0(X) && Fp.eql(Y, Z);
+    }
+    return baseHasPrimeOrder;
+  }
+
+  function combParams(W: number): { v: number; t: number } | undefined {
+    if (W < 4) return undefined;
+    const v = W >= 6 ? 8 : 4;
+    const t = Math.min(W + 2, 10);
+    return { v, t };
+  }
+
+  type EdCombEntry = {
+    W: number;
+    blinded: boolean;
+    v: number;
+    t: number;
+    d: number;
+    e: number;
+    half: number;
+    offsetBig: bigint;
+    tabU: bigint[];
+    tabV: bigint[];
+    tabW: bigint[];
+  };
+  const combWindowSizes = new WeakMap<Point, number>();
+  const combCache = new WeakMap<Point, EdCombEntry[]>();
+
+  function buildEdComb(point: Point, W: number, blinded: boolean): EdCombEntry | undefined {
+    const params = combParams(W);
+    if (!params) return undefined;
+    const { v, t } = params;
+    const totalBits = blinded ? Fn.BITS + 128 : Fn.BITS + 1;
+    const d = Math.ceil(totalBits / t);
+    const e = Math.ceil(d / v);
+    const half = 1 << (t - 1);
+    const maxPow = (t - 1) * d + (v - 1) * e + 1;
+    const powX: bigint[] = new Array(maxPow + 1);
+    const powY: bigint[] = new Array(maxPow + 1);
+    const powZ: bigint[] = new Array(maxPow + 1);
+    powX[0] = point.X;
+    powY[0] = point.Y;
+    powZ[0] = point.Z;
+    for (let p = 1; p <= maxPow; p++) {
+      [powX[p], powY[p], powZ[p]] = dblNoT(powX[p - 1], powY[p - 1], powZ[p - 1]);
+    }
+    // Batch-normalize only the v*(2*t-1) power-of-2 teeth used for table generation so every
+    // table-build addition uses mixed affine/Niels addition.
+    const usedStride = 2 * t - 1;
+    const usedTotal = v * usedStride;
+    const uX: bigint[] = new Array(usedTotal);
+    const uY: bigint[] = new Array(usedTotal);
+    const uZ: bigint[] = new Array(usedTotal);
+    for (let k = 0; k < v; k++) {
+      const uOff = k * usedStride;
+      for (let m = 0; m < t; m++) {
+        const pIdx = m * d + k * e;
+        uX[uOff + m] = powX[pIdx];
+        uY[uOff + m] = powY[pIdx];
+        uZ[uOff + m] = powZ[pIdx];
+      }
+      for (let m = 0; m < t - 1; m++) {
+        const pIdx = m * d + k * e + 1;
+        uX[uOff + t + m] = powX[pIdx];
+        uY[uOff + t + m] = powY[pIdx];
+        uZ[uOff + t + m] = powZ[pIdx];
+      }
+    }
+    const uInvZ = FpInvertBatch(Fp, uZ, true);
+    const uU: bigint[] = new Array(usedTotal);
+    const uV: bigint[] = new Array(usedTotal);
+    const uW: bigint[] = new Array(usedTotal);
+    const uAx: bigint[] = new Array(usedTotal);
+    const uAy: bigint[] = new Array(usedTotal);
+    const { d: curveD } = CURVE;
+    for (let i = 0; i < usedTotal; i++) {
+      const iz = uInvZ[i];
+      const x = Fp.mul(uX[i], iz);
+      const y = Fp.mul(uY[i], iz);
+      uAx[i] = x;
+      uAy[i] = y;
+      if (isAm1) {
+        uU[i] = Fp.add(y, x);
+        uV[i] = Fp.sub(y, x);
+        uW[i] = Fp.mul(Fp.mul(x, y), d2);
+      } else {
+        uU[i] = x;
+        uV[i] = y;
+        uW[i] = Fp.mul(Fp.mul(x, y), curveD);
+      }
+    }
+    const totalPts = v * half;
+    const allX: bigint[] = new Array(totalPts);
+    const allY: bigint[] = new Array(totalPts);
+    const allZ: bigint[] = new Array(totalPts);
+    const curT: bigint[] = new Array(half);
+    for (let k = 0; k < v; k++) {
+      const uOff = k * usedStride;
+      const off = k * half;
+      const topIdx = uOff + t - 1;
+      let bX = uAx[topIdx];
+      let bY = uAy[topIdx];
+      let bZ = _1n;
+      let bT = Fp.mul(bX, bY);
+      for (let m = 0; m < t - 1; m++) {
+        const sIdx = uOff + m;
+        [bX, bY, bZ, bT] = addMixedRaw(bX, bY, bZ, bT, uU[sIdx], uV[sIdx], uW[sIdx], true, true);
+      }
+      allX[off] = bX;
+      allY[off] = bY;
+      allZ[off] = bZ;
+      curT[0] = bT;
+      for (let m = 0; m < t - 1; m++) {
+        const twoIdx = uOff + t + m;
+        const tU = uU[twoIdx];
+        const tV = uV[twoIdx];
+        const tW = uW[twoIdx];
+        const span = 1 << m;
+        const needNextT = m < t - 2;
+        for (let j = 0; j < span; j++) {
+          const [nx, ny, nz, nt] = addMixedRaw(
+            allX[off + j],
+            allY[off + j],
+            allZ[off + j],
+            curT[j],
+            tU,
+            tV,
+            tW,
+            false,
+            needNextT
+          );
+          allX[off + j + span] = nx;
+          allY[off + j + span] = ny;
+          allZ[off + j + span] = nz;
+          if (needNextT) curT[j + span] = nt;
+        }
+      }
+    }
+    const invZ = FpInvertBatch(Fp, allZ, true);
+    const tabU: bigint[] = new Array(totalPts);
+    const tabV: bigint[] = new Array(totalPts);
+    const tabW: bigint[] = new Array(totalPts);
+    for (let i = 0; i < totalPts; i++) {
+      const iz = invZ[i];
+      const x = Fp.mul(allX[i], iz);
+      const y = Fp.mul(allY[i], iz);
+      if (isAm1) {
+        tabU[i] = Fp.add(y, x);
+        tabV[i] = Fp.sub(y, x);
+        tabW[i] = Fp.mul(Fp.mul(x, y), d2);
+      } else {
+        tabU[i] = x;
+        tabV[i] = y;
+        tabW[i] = Fp.mul(Fp.mul(x, y), curveD);
+      }
+    }
+    const offsetBig = (_1n << BigInt(t * d)) - _1n;
+    return { W, blinded, v, t, d, e, half, offsetBig, tabU, tabV, tabW };
+  }
+
+  function getEdComb(point: Point, W: number, blinded: boolean): EdCombEntry | undefined {
+    let entries = combCache.get(point);
+    let entry = entries?.find((c) => c.W === W && c.blinded === blinded);
+    if (!entry) {
+      entry = buildEdComb(point, W, blinded);
+      if (!entry) return undefined;
+      if (!entries) {
+        entries = [];
+        combCache.set(point, entries);
+      }
+      entries.push(entry);
+    }
+    return entry;
+  }
+
+  const _30n = BigInt(30);
+  const _MASK30 = BigInt(0x3fffffff);
+
+  // Hamburg signed all-bit-set comb multiply over flat Niels/mixed affine tables:
+  // zero digits never occur (no fake accumulator), returns projective extended Point directly
+  // without redundant Z-normalization (saving a full Fp.inv on X25519/X448 getPublicKey).
+  function edCombMul(entry: EdCombEntry, scalar: bigint, isCT: boolean): Point {
+    const { v, t, d, e, half, offsetBig, tabU, tabV, tabW } = entry;
+    let n = scalar;
+    if (isCT && entry.blinded) {
+      if (ctBlindRng === undefined) throw new Error('randomBytes is required for scalar blinding');
+      const blind = ctBlindRng(16);
+      if (!isBytes(blind) || blind.length !== 16)
+        throw new Error('randomBytes returned invalid byte array');
+      blind[0] = (blind[0] & 0x3f) | 0x80;
+      n = scalar + bytesToNumberBE(blind) * CURVE_ORDER;
+    }
+    const nAlt = n + CURVE_ORDER;
+    n = (n & _1n) === _0n ? nAlt : n;
+    const b = (n + offsetBig) >> _1n;
+    const chunks = Math.ceil(d / 30);
+    const toothWords = new Int32Array(t * chunks);
+    for (let m = 0; m < t; m++) {
+      let tm = b >> BigInt(m * d);
+      const wOff = m * chunks;
+      for (let c = 0; c < chunks; c++) {
+        toothWords[wOff + c] = Number(tm & _MASK30);
+        tm >>= _30n;
+      }
+    }
+    const topOff = (t - 1) * chunks;
+    let X = _0n, Y = _1n, Z = _1n, T = _0n;
+    for (let i = e - 1; i >= 0; i--) {
+      if (i !== e - 1) [X, Y, Z, T] = dblWithT(X, Y, Z);
+      for (let k = v - 1; k >= 0; k--) {
+        const col = k * e + i;
+        if (col >= d) continue;
+        const c = (col / 30) | 0;
+        const sh = col - c * 30;
+        const topSign = (toothWords[topOff + c] >>> sh) & 1;
+        const flip = topSign ^ 1;
+        let idx = 0;
+        for (let m = 0; m < t - 1; m++) {
+          idx |= (((toothWords[m * chunks + c] >>> sh) & 1) ^ flip) << m;
+        }
+        const off = k * half;
+        let su: bigint;
+        let sv: bigint;
+        let sw: bigint;
+        if (isCT) {
+          su = tabU[off];
+          sv = tabV[off];
+          sw = tabW[off];
+          for (let j = 1; j < half; j++) {
+            if (j === idx) {
+              su = tabU[off + j];
+              sv = tabV[off + j];
+              sw = tabW[off + j];
+            }
+          }
+        } else {
+          su = tabU[off + idx];
+          sv = tabV[off + idx];
+          sw = tabW[off + idx];
+        }
+        const needT = k > 0 || i === 0;
+        if (isAm1) {
+          const negW = Fp.neg(sw);
+          const fu = topSign === 1 ? su : sv;
+          const fv = topSign === 1 ? sv : su;
+          const fw = topSign === 1 ? sw : negW;
+          [X, Y, Z, T] = addMixedRaw(X, Y, Z, T, fu, fv, fw, false, needT);
+        } else {
+          const negU = Fp.neg(su);
+          const negW = Fp.neg(sw);
+          const fu = topSign === 1 ? su : negU;
+          const fw = topSign === 1 ? sw : negW;
+          [X, Y, Z, T] = addMixedRaw(X, Y, Z, T, fu, sv, fw, false, needT);
+        }
+      }
+    }
+    return new Point(X, Y, Z, T);
+  }
+
   /** Asserts coordinate is valid: 0 <= n < Fp.ORDER. */
   function acoord(title: string, n: bigint, banZero = false) {
     const min = banZero ? _1n : _0n;
@@ -680,6 +950,8 @@ export function edwards(params: EdwardsOpts, extraOpts: EdwardsExtraOpts = {}): 
     precompute(windowSize: number = 6, isLazy = true) {
       abool(isLazy, 'isLazy');
       wnaf.setWindowSize(this, windowSize);
+      combWindowSizes.set(this, windowSize);
+      combCache.delete(this);
       if (!isLazy) this.multiply(_2n); // random number
       return this;
     }
@@ -772,6 +1044,17 @@ export function edwards(params: EdwardsOpts, extraOpts: EdwardsExtraOpts = {}): 
       // and failing closed is safer than silently producing the identity point.
       if (!Fn.isValidNot0(scalar))
         throw new RangeError('invalid scalar: expected 1 <= sc < curve.n');
+      if (
+        Fn.BITS >= 64 &&
+        (CURVE_ORDER & _1n) === _1n &&
+        wnaf.hasWindowSize(this) &&
+        !this.is0() &&
+        isPrimeOrderPoint(this)
+      ) {
+        const W = combWindowSizes.get(this) || 6;
+        const entry = getEdComb(this, W, ctBlindRng !== undefined);
+        if (entry !== undefined) return edCombMul(entry, scalar, true);
+      }
       const { p, f } = wnaf.mulSecret(this, scalar, cofactor, normalize);
       return normalize([p, f])[0];
     }
@@ -786,7 +1069,16 @@ export function edwards(params: EdwardsOpts, extraOpts: EdwardsExtraOpts = {}): 
       if (!Fn.isValid(scalar)) throw new RangeError('invalid scalar: expected 0 <= sc < curve.n');
       if (scalar === _0n) return Point.ZERO;
       if (this.is0() || scalar === _1n) return this;
-      if (!wnaf.hasWindowSize(this) && Fn.BITS >= 32) {
+      if (wnaf.hasWindowSize(this)) {
+        if (Fn.BITS >= 64 && (CURVE_ORDER & _1n) === _1n && isPrimeOrderPoint(this)) {
+          const W = combWindowSizes.get(this) || 6;
+          const existing = combCache.get(this)?.find((c) => c.W === W);
+          const entry = existing ?? getEdComb(this, W, false);
+          if (entry !== undefined) return edCombMul(entry, scalar, false);
+        }
+        return wnaf.mulUnsafe(this, scalar, normalize);
+      }
+      if (Fn.BITS >= 32) {
         const W = Fn.BITS >= 384 ? 5 : 4;
         const [X, Y, Z, T] = edWalkUnsafe([this], [scalar], W);
         return new Point(X, Y, Z, T);
@@ -816,6 +1108,7 @@ export function edwards(params: EdwardsOpts, extraOpts: EdwardsExtraOpts = {}): 
       if (iz != null && typeof iz !== 'bigint')
         throw new TypeError('"invertedZ" expected bigint, got type=' + typeof iz);
       const { X, Y, Z } = p;
+      if (iz == null && Z === _1n) return { x: X, y: Y };
       const is0 = p.is0();
       if (iz == null) iz = is0 ? Fp.create(_8n) : (Fp.inv(Z) as bigint);
       const x = Fp.mul(X, iz);

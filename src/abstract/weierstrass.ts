@@ -889,6 +889,220 @@ export function weierstrass<T>(
     return jToProjective(X, Y, Z);
   }
 
+  function combParams(W: number): { v: number; t: number } | undefined {
+    if (W < 4) return undefined;
+    const v = W >= 6 ? 8 : 4;
+    const t = Math.min(W + 2, 10);
+    return { v, t };
+  }
+
+  type JCombEntry = {
+    W: number;
+    blinded: boolean;
+    v: number;
+    t: number;
+    d: number;
+    e: number;
+    half: number;
+    offsetBig: bigint;
+    tabX: bigint[];
+    tabY: bigint[];
+  };
+  const combWindowSizes = new WeakMap<Point, number>();
+  const combCache = new WeakMap<Point, JCombEntry[]>();
+
+  function buildJComb(point: Point, W: number, blinded: boolean): JCombEntry | undefined {
+    const params = combParams(W);
+    if (!params) return undefined;
+    const { v, t } = params;
+    const totalBits = blinded ? Fn.BITS + 128 : Fn.BITS + 1;
+    const d = Math.ceil(totalBits / t);
+    const e = Math.ceil(d / v);
+    const half = 1 << (t - 1);
+    const aff = point.toAffine() as unknown as AffinePoint<bigint>;
+    const maxPow = (t - 1) * d + (v - 1) * e + 1;
+    const powX: bigint[] = new Array(maxPow + 1);
+    const powY: bigint[] = new Array(maxPow + 1);
+    const powZ: bigint[] = new Array(maxPow + 1);
+    powX[0] = aff.x;
+    powY[0] = aff.y;
+    powZ[0] = _1n;
+    for (let p = 1; p <= maxPow; p++) {
+      const [nx, ny, nz] = jDbl(powX[p - 1], powY[p - 1], powZ[p - 1]);
+      if (nz === _0n) return undefined;
+      powX[p] = nx;
+      powY[p] = ny;
+      powZ[p] = nz;
+    }
+    const usedStride = 2 * t - 1;
+    const usedTotal = v * usedStride;
+    const uX: bigint[] = new Array(usedTotal);
+    const uY: bigint[] = new Array(usedTotal);
+    const uZ: bigint[] = new Array(usedTotal);
+    for (let k = 0; k < v; k++) {
+      const uOff = k * usedStride;
+      for (let m = 0; m < t; m++) {
+        const pIdx = m * d + k * e;
+        uX[uOff + m] = powX[pIdx];
+        uY[uOff + m] = powY[pIdx];
+        uZ[uOff + m] = powZ[pIdx];
+      }
+      for (let m = 0; m < t - 1; m++) {
+        const pIdx = m * d + k * e + 1;
+        uX[uOff + t + m] = powX[pIdx];
+        uY[uOff + t + m] = powY[pIdx];
+        uZ[uOff + t + m] = powZ[pIdx];
+      }
+    }
+    const uInvZ = FpInvertBatch(FpB, uZ, true);
+    const uAx: bigint[] = new Array(usedTotal);
+    const uAy: bigint[] = new Array(usedTotal);
+    for (let i = 0; i < usedTotal; i++) {
+      const iz = uInvZ[i];
+      const iz2 = jMod(iz * iz);
+      uAx[i] = jMod(uX[i] * iz2);
+      uAy[i] = jMod(uY[i] * jMod(iz2 * iz));
+    }
+    const totalPts = v * half;
+    const allX: bigint[] = new Array(totalPts);
+    const allY: bigint[] = new Array(totalPts);
+    const allZ: bigint[] = new Array(totalPts);
+    for (let k = 0; k < v; k++) {
+      const uOff = k * usedStride;
+      const off = k * half;
+      let bX = uAx[uOff + t - 1];
+      let bY = uAy[uOff + t - 1];
+      let bZ = _1n;
+      for (let m = 0; m < t - 1; m++) {
+        const py = uAy[uOff + m];
+        const ny = py === _0n ? _0n : P_MOD - py;
+        [bX, bY, bZ] = jMadd(bX, bY, bZ, uAx[uOff + m], ny);
+        if (bZ === _0n) return undefined;
+      }
+      allX[off] = bX;
+      allY[off] = bY;
+      allZ[off] = bZ;
+      for (let m = 0; m < t - 1; m++) {
+        const twoX = uAx[uOff + t + m];
+        const twoY = uAy[uOff + t + m];
+        const span = 1 << m;
+        for (let j = 0; j < span; j++) {
+          const [nx, ny, nz] = jMadd(
+            allX[off + j],
+            allY[off + j],
+            allZ[off + j],
+            twoX,
+            twoY
+          );
+          if (nz === _0n) return undefined;
+          allX[off + j + span] = nx;
+          allY[off + j + span] = ny;
+          allZ[off + j + span] = nz;
+        }
+      }
+    }
+    const invZ = FpInvertBatch(FpB, allZ, true);
+    const tabX: bigint[] = new Array(totalPts);
+    const tabY: bigint[] = new Array(totalPts);
+    for (let i = 0; i < totalPts; i++) {
+      const iz = invZ[i];
+      const iz2 = jMod(iz * iz);
+      tabX[i] = jMod(allX[i] * iz2);
+      tabY[i] = jMod(allY[i] * jMod(iz2 * iz));
+    }
+    const offsetBig = (_1n << BigInt(t * d)) - _1n;
+    return { W, blinded, v, t, d, e, half, offsetBig, tabX, tabY };
+  }
+
+  function getJComb(point: Point, W: number, blinded: boolean): JCombEntry | undefined {
+    let entries = combCache.get(point);
+    let entry = entries?.find((c) => c.W === W && c.blinded === blinded);
+    if (!entry) {
+      entry = buildJComb(point, W, blinded);
+      if (!entry) return undefined;
+      if (!entries) {
+        entries = [];
+        combCache.set(point, entries);
+      }
+      entries.push(entry);
+    }
+    return entry;
+  }
+
+  const _30n = BigInt(30);
+  const _MASK30 = BigInt(0x3fffffff);
+
+  // Hamburg signed all-bit-set comb multiply: zero digits never exist (no fake accumulator),
+  // flat affine tables, Jacobian mixed additions, and 2-3.5x smaller init than W=6 wNAF.
+  function jCombMul(entry: JCombEntry, scalar: bigint, isCT: boolean): Point {
+    const { v, t, d, e, half, offsetBig, tabX, tabY } = entry;
+    let n = scalar;
+    if (isCT && entry.blinded) {
+      if (ctBlindRng === undefined) throw new Error('randomBytes is required for scalar blinding');
+      const blind = ctBlindRng(16);
+      if (!isBytes(blind) || blind.length !== 16)
+        throw new Error('randomBytes returned invalid byte array');
+      blind[0] = (blind[0] & 0x3f) | 0x80;
+      n = scalar + bytesToNumberBE(blind) * CURVE_ORDER;
+    }
+    const nAlt = n + CURVE_ORDER;
+    n = (n & _1n) === _0n ? nAlt : n;
+    const b = (n + offsetBig) >> _1n;
+    const chunks = Math.ceil(d / 30);
+    const toothWords = new Int32Array(t * chunks);
+    for (let m = 0; m < t; m++) {
+      let tm = b >> BigInt(m * d);
+      const wOff = m * chunks;
+      for (let c = 0; c < chunks; c++) {
+        toothWords[wOff + c] = Number(tm & _MASK30);
+        tm >>= _30n;
+      }
+    }
+    const topOff = (t - 1) * chunks;
+    let X = _0n, Y = _1n, Z = _0n;
+    for (let i = e - 1; i >= 0; i--) {
+      if (i !== e - 1) [X, Y, Z] = jDbl(X, Y, Z);
+      for (let k = v - 1; k >= 0; k--) {
+        const col = k * e + i;
+        if (col >= d) continue;
+        const c = (col / 30) | 0;
+        const sh = col - c * 30;
+        const topSign = (toothWords[topOff + c] >>> sh) & 1;
+        const flip = topSign ^ 1;
+        let idx = 0;
+        for (let m = 0; m < t - 1; m++) {
+          idx |= (((toothWords[m * chunks + c] >>> sh) & 1) ^ flip) << m;
+        }
+        const off = k * half;
+        let sx: bigint;
+        let sy: bigint;
+        if (isCT) {
+          sx = tabX[off];
+          sy = tabY[off];
+          for (let j = 1; j < half; j++) {
+            if (j === idx) {
+              sx = tabX[off + j];
+              sy = tabY[off + j];
+            }
+          }
+        } else {
+          sx = tabX[off + idx];
+          sy = tabY[off + idx];
+        }
+        const negY = sy === _0n ? _0n : P_MOD - sy;
+        const fy = topSign === 1 ? sy : negY;
+        if (Z === _0n) {
+          X = sx;
+          Y = fy;
+          Z = _1n;
+        } else {
+          [X, Y, Z] = jMadd(X, Y, Z, sx, fy);
+        }
+      }
+    }
+    return isCT ? jToAffinePoint(X, Y, Z) : jToProjective(X, Y, Z);
+  }
+
   // Constant-time odd-only signed fixed-window (W = 5) Jacobian multiply for un-precomputed
   // prime-order points (ECDH getSharedSecret). Every digit is odd in {+-1, +-3, ..., +-31} so zero
   // digits never occur, table build is only 16 batch-normalized odd multiples, and every step uses
@@ -1091,6 +1305,8 @@ export function weierstrass<T>(
     precompute(windowSize: number = 6, isLazy = true): Point {
       abool(isLazy, 'isLazy');
       wnaf.setWindowSize(this, windowSize);
+      combWindowSizes.set(this, windowSize);
+      combCache.delete(this);
       if (!isLazy) this.multiply(_3n); // random number
       return this;
     }
@@ -1401,11 +1617,16 @@ export function weierstrass<T>(
         cofactor === _1n &&
         Fn.BITS >= 64 &&
         (CURVE_ORDER & _1n) === _1n &&
-        !wnaf.hasWindowSize(this) &&
         !this.is0()
       ) {
-        const fast = jMulCT(this, scalar);
-        if (fast !== undefined) return fast;
+        if (wnaf.hasWindowSize(this)) {
+          const W = combWindowSizes.get(this) || 6;
+          const entry = getJComb(this, W, ctBlindRng !== undefined);
+          if (entry !== undefined) return jCombMul(entry, scalar, true);
+        } else {
+          const fast = jMulCT(this, scalar);
+          if (fast !== undefined) return fast;
+        }
       }
       const { p, f } = wnaf.mulSecret(this, scalar, cofactor, normalize);
       return normalize([p, f])[0];
@@ -1425,7 +1646,16 @@ export function weierstrass<T>(
       if (!Fn.isValid(sc)) throw new RangeError('invalid scalar: out of range'); // 0 is valid
       if (sc === _0n || p.is0()) return Point.ZERO;
       if (sc === _1n) return p;
-      if (wnaf.hasWindowSize(this)) return wnaf.mulUnsafe(p, sc, normalize); // precomputes
+      if (wnaf.hasWindowSize(this)) {
+        if (useJacobian && cofactor === _1n && Fn.BITS >= 64 && (CURVE_ORDER & _1n) === _1n) {
+          const W = combWindowSizes.get(this) || 6;
+          // Reuse an already-built table (e.g. blinded) before allocating a separate unblinded one.
+          const existing = combCache.get(this)?.find((c) => c.W === W);
+          const entry = existing ?? getJComb(this, W, false);
+          if (entry !== undefined) return jCombMul(entry, sc, false);
+        }
+        return wnaf.mulUnsafe(p, sc, normalize); // precomputes
+      }
       if (useJacobian) {
         const fast = jMulAddUnsafe([[p, sc]]);
         if (fast !== undefined) return fast;
