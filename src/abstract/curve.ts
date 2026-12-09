@@ -784,6 +784,11 @@ export class ScalarMultiplier<PC extends PC_ANY> {
     this.wnafPrecomputes.delete(point);
   }
 
+  // Current precomputation window size for the given point (1 means un-precomputed).
+  getWindowSize(point: PC_P<PC>): number {
+    return getWindowSize(point);
+  }
+
   // True when a window size is set: tables themselves are built lazily on first multiply.
   hasWindowSize(point: PC_P<PC>): boolean {
     return getWindowSize(point) !== 1;

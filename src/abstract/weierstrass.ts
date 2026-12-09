@@ -908,7 +908,6 @@ export function weierstrass<T>(
     tabX: bigint[];
     tabY: bigint[];
   };
-  const combWindowSizes = new WeakMap<Point, number>();
   const combCache = new WeakMap<Point, JCombEntry[]>();
 
   function buildJComb(point: Point, W: number, blinded: boolean): JCombEntry | undefined {
@@ -1016,7 +1015,11 @@ export function weierstrass<T>(
 
   function getJComb(point: Point, W: number, blinded: boolean): JCombEntry | undefined {
     let entries = combCache.get(point);
-    let entry = entries?.find((c) => c.W === W && c.blinded === blinded);
+    if (entries && entries.length > 0 && entries[0].W !== W) {
+      entries = undefined;
+      combCache.delete(point);
+    }
+    let entry = entries?.find((c) => c.blinded === blinded);
     if (!entry) {
       entry = buildJComb(point, W, blinded);
       if (!entry) return undefined;
@@ -1305,7 +1308,6 @@ export function weierstrass<T>(
     precompute(windowSize: number = 6, isLazy = true): Point {
       abool(isLazy, 'isLazy');
       wnaf.setWindowSize(this, windowSize);
-      combWindowSizes.set(this, windowSize);
       combCache.delete(this);
       if (!isLazy) this.multiply(_3n); // random number
       return this;
@@ -1614,16 +1616,18 @@ export function weierstrass<T>(
       if (!Fn.isValidNot0(scalar)) throw new RangeError('invalid scalar: out of range'); // 0 is invalid
       if (
         useJacobian &&
+        ctBlindRng !== undefined &&
         cofactor === _1n &&
         Fn.BITS >= 64 &&
         (CURVE_ORDER & _1n) === _1n &&
         !this.is0()
       ) {
-        if (wnaf.hasWindowSize(this)) {
-          const W = combWindowSizes.get(this) || 6;
-          const entry = getJComb(this, W, ctBlindRng !== undefined);
+        const W = wnaf.getWindowSize(this);
+        if (W !== 1) {
+          const entry = getJComb(this, W, true);
           if (entry !== undefined) return jCombMul(entry, scalar, true);
         } else {
+          if (combCache.has(this)) combCache.delete(this);
           const fast = jMulCT(this, scalar);
           if (fast !== undefined) return fast;
         }
@@ -1646,16 +1650,21 @@ export function weierstrass<T>(
       if (!Fn.isValid(sc)) throw new RangeError('invalid scalar: out of range'); // 0 is valid
       if (sc === _0n || p.is0()) return Point.ZERO;
       if (sc === _1n) return p;
-      if (wnaf.hasWindowSize(this)) {
+      const W = wnaf.getWindowSize(this);
+      if (W !== 1) {
         if (useJacobian && cofactor === _1n && Fn.BITS >= 64 && (CURVE_ORDER & _1n) === _1n) {
-          const W = combWindowSizes.get(this) || 6;
           // Reuse an already-built table (e.g. blinded) before allocating a separate unblinded one.
-          const existing = combCache.get(this)?.find((c) => c.W === W);
-          const entry = existing ?? getJComb(this, W, false);
+          let entries = combCache.get(this);
+          if (entries && entries.length > 0 && entries[0].W !== W) {
+            entries = undefined;
+            combCache.delete(this);
+          }
+          const entry = entries?.[0] ?? getJComb(this, W, false);
           if (entry !== undefined) return jCombMul(entry, sc, false);
         }
         return wnaf.mulUnsafe(p, sc, normalize); // precomputes
       }
+      if (combCache.has(this)) combCache.delete(this);
       if (useJacobian) {
         const fast = jMulAddUnsafe([[p, sc]]);
         if (fast !== undefined) return fast;
@@ -2390,6 +2399,7 @@ export function ecdsa(
       // For standard non-recovered ECDSA where at most one overflow lift (r + n < p) can exist,
       // check X === r*Z (or (r+n)*Z) directly in projective coordinates without inverting Z.
       if (format !== 'recovered' && !hasLargeRecoveryLifts) {
+        if (r >= Fp.ORDER) return false;
         const { X, Z } = R;
         if (Fp.eql(X, Fp.mul(r, Z))) return true;
         const rn = r + CURVE_ORDER;

@@ -153,6 +153,10 @@ describe('createCurve', () => {
     eql(Point.BASE.multiplyUnsafe(2n).equals(Point.BASE.double()), true);
     // The constructor RNG probe failed: multiply() still works, on the unblinded CT path.
     eql(Point.BASE.multiply(2n).equals(Point.BASE.double()), true);
+    // Un-precomputed point with scalar=30n (which would hit H===0 in unblinded Jacobian)
+    // must also fall back cleanly to complete unblinded CT formulas.
+    const Q = Point.BASE.double();
+    eql(Q.multiply(30n).equals(Q.multiplyUnsafe(30n)), true);
   });
 
   it('rebuilds blinded precomputes after cross-instance window changes', () => {
@@ -171,6 +175,32 @@ describe('createCurve', () => {
     b.setWindowSize(P, 4);
     const r2 = a.mulCTBlinded(P, 123n, norm).p;
     eql(r2.equals(r1), true);
+  });
+
+  it('comb cache stays synchronized with ScalarMultiplier.setWindowSize', () => {
+    for (const Point of [p256.Point, ed25519.Point]) {
+      const m = new ScalarMultiplier(Point);
+      const Q = Point.BASE.double();
+      eql(m.getWindowSize(Q), 1);
+      m.setWindowSize(Q, 2);
+      eql(m.getWindowSize(Q), 2);
+      const want = Q.multiplyUnsafe(12345n);
+      eql(Q.multiply(12345n).equals(want), true);
+      Q.precompute(8);
+      eql(m.getWindowSize(Q), 8);
+      eql(Q.multiply(12345n).equals(want), true);
+      m.setWindowSize(Q, 2);
+      eql(m.getWindowSize(Q), 2);
+      eql(Q.multiply(12345n).equals(want), true);
+      eql(Q.multiplyUnsafe(12345n).equals(want), true);
+      m.setWindowSize(Q, 5);
+      eql(m.getWindowSize(Q), 5);
+      eql(Q.multiply(12345n).equals(want), true);
+      m.setWindowSize(Q, 1);
+      eql(m.getWindowSize(Q), 1);
+      eql(Q.multiply(12345n).equals(want), true);
+      eql(Q.multiplyUnsafe(12345n).equals(want), true);
+    }
   });
 
   it('uses W=6 wNAF precomputes for blinded multiplication', () => {

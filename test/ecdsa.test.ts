@@ -161,6 +161,41 @@ describe('ECDSA', () => {
     eql(p256.verify(wrongRecovery, msg, publicKey, { prehash: false, format: 'recovered' }), false);
   });
 
+  it('verify() rejects r >= p on curves where n > p', () => {
+    // secp160k1 has n > p (negative Frobenius trace), so Signature permits p <= r < n,
+    // which can never equal R.x mod n because 0 <= R.x < p < n.
+    const P160 = weierstrass({
+      p: 0xfffffffffffffffffffffffffffffffeffffac73n,
+      n: 0x0100000000000000000001b8fa16dfab9aca16b6b3n,
+      h: 1n,
+      a: 0n,
+      b: 7n,
+      Gx: 0x3b4c382ce37aa192a4019e763036f4f5dd4d7ebbn,
+      Gy: 0x938cf935318fdced6bc28286531733c3f03c4feen,
+    });
+    const secp160k1 = ecdsa(P160, sha256);
+    // Construct R = (3, y) with R.x = 3 < n - p, P = R - G, r = 3 + p (valid in [1, n-1]),
+    // s = n - r (lowS), h = r -> u1 = n - 1, u2 = n - 1 -> u1*G + u2*P = -R with (-R).x = 3.
+    const x = 3n;
+    const R = P160.fromAffine({ x, y: P160.Fp.sqrt(P160.Fp.add(P160.Fp.pow(x, 3n), 7n)) });
+    R.assertValidity();
+    const pub = R.subtract(P160.BASE).toBytes();
+    const r = R.x + P160.Fp.ORDER;
+    const s = P160.Fn.ORDER - r;
+    const sig = new secp160k1.Signature(r, s);
+    const msgHash = P160.Fn.toBytes(r);
+    eql(secp160k1.verify(sig.toBytes('compact'), msgHash, pub, { prehash: false }), false);
+    eql(
+      secp160k1.verify(sig.toBytes('der'), msgHash, pub, { prehash: false, format: 'der' }),
+      false
+    );
+    // Sanity check: a real signature on the same n > p curve verifies cleanly.
+    const keys = secp160k1.keygen();
+    const realMsg = new Uint8Array(20).fill(5);
+    const realSig = secp160k1.sign(realMsg, keys.secretKey);
+    eql(secp160k1.verify(realSig, realMsg, keys.publicKey), true);
+  });
+
   it('sign(), verify() and recoverPublicKey() reject inherited options', () => {
     const msg = Uint8Array.from({ length: 32 }, (_, i) => i);
     const { secretKey, publicKey } = secp256k1.keygen(new Uint8Array(48).fill(1));

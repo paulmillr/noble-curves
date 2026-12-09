@@ -619,7 +619,6 @@ export function edwards(params: EdwardsOpts, extraOpts: EdwardsExtraOpts = {}): 
     tabV: bigint[];
     tabW: bigint[];
   };
-  const combWindowSizes = new WeakMap<Point, number>();
   const combCache = new WeakMap<Point, EdCombEntry[]>();
 
   function buildEdComb(point: Point, W: number, blinded: boolean): EdCombEntry | undefined {
@@ -756,7 +755,11 @@ export function edwards(params: EdwardsOpts, extraOpts: EdwardsExtraOpts = {}): 
 
   function getEdComb(point: Point, W: number, blinded: boolean): EdCombEntry | undefined {
     let entries = combCache.get(point);
-    let entry = entries?.find((c) => c.W === W && c.blinded === blinded);
+    if (entries && entries.length > 0 && entries[0].W !== W) {
+      entries = undefined;
+      combCache.delete(point);
+    }
+    let entry = entries?.find((c) => c.blinded === blinded);
     if (!entry) {
       entry = buildEdComb(point, W, blinded);
       if (!entry) return undefined;
@@ -950,7 +953,6 @@ export function edwards(params: EdwardsOpts, extraOpts: EdwardsExtraOpts = {}): 
     precompute(windowSize: number = 6, isLazy = true) {
       abool(isLazy, 'isLazy');
       wnaf.setWindowSize(this, windowSize);
-      combWindowSizes.set(this, windowSize);
       combCache.delete(this);
       if (!isLazy) this.multiply(_2n); // random number
       return this;
@@ -1044,14 +1046,15 @@ export function edwards(params: EdwardsOpts, extraOpts: EdwardsExtraOpts = {}): 
       // and failing closed is safer than silently producing the identity point.
       if (!Fn.isValidNot0(scalar))
         throw new RangeError('invalid scalar: expected 1 <= sc < curve.n');
-      if (
+      const W = wnaf.getWindowSize(this);
+      if (W === 1) {
+        if (combCache.has(this)) combCache.delete(this);
+      } else if (
         Fn.BITS >= 64 &&
         (CURVE_ORDER & _1n) === _1n &&
-        wnaf.hasWindowSize(this) &&
         !this.is0() &&
         isPrimeOrderPoint(this)
       ) {
-        const W = combWindowSizes.get(this) || 6;
         const entry = getEdComb(this, W, ctBlindRng !== undefined);
         if (entry !== undefined) return edCombMul(entry, scalar, true);
       }
@@ -1069,15 +1072,20 @@ export function edwards(params: EdwardsOpts, extraOpts: EdwardsExtraOpts = {}): 
       if (!Fn.isValid(scalar)) throw new RangeError('invalid scalar: expected 0 <= sc < curve.n');
       if (scalar === _0n) return Point.ZERO;
       if (this.is0() || scalar === _1n) return this;
-      if (wnaf.hasWindowSize(this)) {
+      const W = wnaf.getWindowSize(this);
+      if (W !== 1) {
         if (Fn.BITS >= 64 && (CURVE_ORDER & _1n) === _1n && isPrimeOrderPoint(this)) {
-          const W = combWindowSizes.get(this) || 6;
-          const existing = combCache.get(this)?.find((c) => c.W === W);
-          const entry = existing ?? getEdComb(this, W, false);
+          let entries = combCache.get(this);
+          if (entries && entries.length > 0 && entries[0].W !== W) {
+            entries = undefined;
+            combCache.delete(this);
+          }
+          const entry = entries?.[0] ?? getEdComb(this, W, false);
           if (entry !== undefined) return edCombMul(entry, scalar, false);
         }
         return wnaf.mulUnsafe(this, scalar, normalize);
       }
+      if (combCache.has(this)) combCache.delete(this);
       if (Fn.BITS >= 32) {
         const W = Fn.BITS >= 384 ? 5 : 4;
         const [X, Y, Z, T] = edWalkUnsafe([this], [scalar], W);
