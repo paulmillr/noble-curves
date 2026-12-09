@@ -7,6 +7,7 @@
 import { sha256, sha384, sha512 } from '@noble/hashes/sha2.js';
 import { createFROST, type FROST } from './abstract/frost.ts';
 import { createHasher, mapToCurveSimpleSWU, type H2CHasher } from './abstract/hash-to-curve.ts';
+import { Field } from './abstract/modular.ts';
 import { createOPRF, type OPRF } from './abstract/oprf.ts';
 import {
   ecdsa,
@@ -261,9 +262,15 @@ export const p384_oprf: OPRF = /* @__PURE__ */ (() =>
 // exactly 65 bytes here: the coherent choices are canonical 66 only, or a broader integer-style
 // parser across many widths. Since this field parser is fixed-width, keep it canonical and use the
 // default exact-66-byte scalar field path.
-// A dedicated MersenneField primitive would allow speed-ups here: +40% getPublicKey, +23% sign,
-// +53% verify, +53% getSharedSecret.
-const p521_Point = /* @__PURE__ */ weierstrass(p521_CURVE);
+// P-521 has p = 2^521 - 1, so (p + 1) / 4 = 2^519: sqrt is just 519 squarings with zero muls.
+function sqrt521(n: bigint): bigint {
+  let r = Fp521.create(n);
+  for (let i = 0; i < 519; i++) r = Fp521.sqr(r);
+  if (!Fp521.eql(Fp521.sqr(r), Fp521.create(n))) throw new Error('Cannot find square root');
+  return r;
+}
+const Fp521 = /* @__PURE__ */ Field(p521_CURVE.p, { sqrt: sqrt521 });
+const p521_Point = /* @__PURE__ */ weierstrass(p521_CURVE, { Fp: Fp521 });
 /**
  * NIST P521 (aka secp521r1) curve, ECDSA and ECDH methods. Hashes inputs with sha512 by default.
  * Deterministic `keygen(seed)` expects 99 seed bytes here because the generic scalar-derivation

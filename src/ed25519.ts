@@ -8,7 +8,7 @@
 /*! noble-curves - MIT License (c) 2022 Paul Miller (paulmillr.com) */
 import { sha512 } from '@noble/hashes/sha2.js';
 import { abytes, concatBytes, hexToBytes } from '@noble/hashes/utils.js';
-import { type AffinePoint } from './abstract/curve.ts';
+import { probeRandomBytes, type AffinePoint } from './abstract/curve.ts';
 import {
   eddsa,
   edwards,
@@ -33,19 +33,19 @@ import {
 import {
   FpInvertBatch,
   FpSqrtEven,
+  getMinHashLength,
   isNegativeLE,
   mod,
-  pow2,
   type IField,
 } from './abstract/modular.ts';
 import { montgomery, type MontgomeryECDH } from './abstract/montgomery.ts';
 import { createOPRF, type OPRF } from './abstract/oprf.ts';
-import { asciiToBytes, bytesToNumberLE, equalBytes } from './utils.ts';
+import { asciiToBytes, bytesToNumberLE, equalBytes, randomBytes } from './utils.ts';
 
 // prettier-ignore
 const _0n = /* @__PURE__ */ BigInt(0), _1n = /* @__PURE__ */ BigInt(1), _2n = /* @__PURE__ */ BigInt(2), _3n = /* @__PURE__ */ BigInt(3);
 // prettier-ignore
-const _5n = /* @__PURE__ */ BigInt(5), _8n = /* @__PURE__ */ BigInt(8);
+const _8n = /* @__PURE__ */ BigInt(8);
 
 // P = 2n**255n - 19n
 const ed25519_CURVE_p = /* @__PURE__ */ BigInt(
@@ -65,21 +65,22 @@ const ed25519_CURVE: EdwardsOpts = /* @__PURE__ */ (() => ({
 }))();
 
 function ed25519_pow_2_252_3(x: bigint) {
-  // prettier-ignore
-  const _10n = BigInt(10), _20n = BigInt(20), _40n = BigInt(40), _80n = BigInt(80);
-  const P = ed25519_CURVE_p;
-  const x2 = (x * x) % P;
-  const b2 = (x2 * x) % P; // x^3, 11
-  const b4 = (pow2(b2, _2n, P) * b2) % P; // x^15, 1111
-  const b5 = (pow2(b4, _1n, P) * x) % P; // x^31
-  const b10 = (pow2(b5, _5n, P) * b5) % P;
-  const b20 = (pow2(b10, _10n, P) * b10) % P;
-  const b40 = (pow2(b20, _20n, P) * b20) % P;
-  const b80 = (pow2(b40, _40n, P) * b40) % P;
-  const b160 = (pow2(b80, _80n, P) * b80) % P;
-  const b240 = (pow2(b160, _80n, P) * b80) % P;
-  const b250 = (pow2(b240, _10n, P) * b10) % P;
-  const pow_p_5_8 = (pow2(b250, _2n, P) * x) % P;
+  const sq = (v: bigint, n: number): bigint => {
+    for (let i = 0; i < n; i++) v = Fp.sqr(v);
+    return v;
+  };
+  const x2 = Fp.sqr(x);
+  const b2 = Fp.mul(x2, x); // x^3, 11
+  const b4 = Fp.mul(sq(b2, 2), b2); // x^15, 1111
+  const b5 = Fp.mul(Fp.sqr(b4), x); // x^31
+  const b10 = Fp.mul(sq(b5, 5), b5);
+  const b20 = Fp.mul(sq(b10, 10), b10);
+  const b40 = Fp.mul(sq(b20, 20), b20);
+  const b80 = Fp.mul(sq(b40, 40), b40);
+  const b160 = Fp.mul(sq(b80, 80), b80);
+  const b240 = Fp.mul(sq(b160, 80), b80);
+  const b250 = Fp.mul(sq(b240, 10), b10);
+  const pow_p_5_8 = Fp.mul(sq(b250, 2), x);
   // ^ This is x^((p-5)/8); multiply by x once more to get x^((p+3)/8).
   return { pow_p_5_8, b2 };
 }
@@ -266,10 +267,21 @@ export const ed25519_FROST: FROST = /* @__PURE__ */ (() =>
  */
 export const x25519: MontgomeryECDH = /* @__PURE__ */ (() => {
   const P = ed25519_CURVE_p;
+  const blindLen = getMinHashLength(P);
+  const csprng = probeRandomBytes(randomBytes, blindLen);
   const powPminus2 = (x: bigint): bigint => {
+    const xn = Fp.create(x);
+    if (xn === _0n) return _0n;
+    // Blinded Euclidean inversion (~3x faster than Fermat x^(p-2)); decorrelates the
+    // extended-Euclidean loop count from secret `x`, with Fermat fallback when RNG is absent.
+    if (csprng !== undefined) {
+      const rb = abytes(csprng(blindLen), blindLen, 'randomBytes');
+      const b = mod(bytesToNumberLE(rb), P - _1n) + _1n;
+      return Fp.mul(Fp.inv(Fp.mul(b, xn)), b);
+    }
     // x^(p-2) aka x^(2^255-21)
-    const { pow_p_5_8, b2 } = ed25519_pow_2_252_3(x);
-    return mod(pow2(pow_p_5_8, _3n, P) * b2, P);
+    const { pow_p_5_8, b2 } = ed25519_pow_2_252_3(xn);
+    return Fp.mul(Fp.sqr(Fp.sqr(Fp.sqr(pow_p_5_8))), b2);
   };
   return montgomery({
     P,

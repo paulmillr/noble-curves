@@ -9,7 +9,7 @@
 /*! noble-curves - MIT License (c) 2022 Paul Miller (paulmillr.com) */
 import { shake256 } from '@noble/hashes/sha3.js';
 import { concatBytes, hexToBytes, createHasher as wrapConstructor } from '@noble/hashes/utils.js';
-import type { AffinePoint } from './abstract/curve.ts';
+import { probeRandomBytes, type AffinePoint } from './abstract/curve.ts';
 import {
   eddsa,
   edwards,
@@ -31,10 +31,10 @@ import {
   type H2CHasher,
   type H2CHasherBase,
 } from './abstract/hash-to-curve.ts';
-import { Field, FpInvertBatch, mod, pow2, type IField } from './abstract/modular.ts';
+import { Field, FpInvertBatch, getMinHashLength, mod, type IField } from './abstract/modular.ts';
 import { montgomery, type MontgomeryECDH } from './abstract/montgomery.ts';
 import { createOPRF, type OPRF } from './abstract/oprf.ts';
-import { abytes, asciiToBytes, bytesToNumberLE, equalBytes } from './utils.ts';
+import { abytes, asciiToBytes, bytesToNumberLE, equalBytes, randomBytes } from './utils.ts';
 
 // edwards448 curve
 // a = 1n
@@ -88,28 +88,29 @@ const shake256_114 = /* @__PURE__ */ wrapConstructor(() => shake256.create({ dkL
 const shake256_64 = /* @__PURE__ */ wrapConstructor(() => shake256.create({ dkLen: 64 }));
 
 // prettier-ignore
-const _0n = /* @__PURE__ */ BigInt(0), _1n = /* @__PURE__ */ BigInt(1), _2n = /* @__PURE__ */ BigInt(2), _3n = /* @__PURE__ */ BigInt(3), _4n = /* @__PURE__ */ BigInt(4), _11n = /* @__PURE__ */ BigInt(11);
-// prettier-ignore
-const _22n = /* @__PURE__ */ BigInt(22), _44n = /* @__PURE__ */ BigInt(44), _88n = /* @__PURE__ */ BigInt(88), _223n = /* @__PURE__ */ BigInt(223);
+const _0n = /* @__PURE__ */ BigInt(0), _1n = /* @__PURE__ */ BigInt(1), _2n = /* @__PURE__ */ BigInt(2), _4n = /* @__PURE__ */ BigInt(4);
 
 // powPminus3div4 calculates z = x^k mod p, where k = (p-3)/4.
 // Used for efficient square root calculation.
 // ((P-3)/4).toString(2) would produce bits [223x 1, 0, 222x 1]
 function ed448_pow_Pminus3div4(x: bigint): bigint {
-  const P = ed448_CURVE_p;
-  const b2 = (x * x * x) % P;
-  const b3 = (b2 * b2 * x) % P;
-  const b6 = (pow2(b3, _3n, P) * b3) % P;
-  const b9 = (pow2(b6, _3n, P) * b3) % P;
-  const b11 = (pow2(b9, _2n, P) * b2) % P;
-  const b22 = (pow2(b11, _11n, P) * b11) % P;
-  const b44 = (pow2(b22, _22n, P) * b22) % P;
-  const b88 = (pow2(b44, _44n, P) * b44) % P;
-  const b176 = (pow2(b88, _88n, P) * b88) % P;
-  const b220 = (pow2(b176, _44n, P) * b44) % P;
-  const b222 = (pow2(b220, _2n, P) * b2) % P;
-  const b223 = (pow2(b222, _1n, P) * x) % P;
-  return (pow2(b223, _223n, P) * b222) % P;
+  const sq = (v: bigint, n: number): bigint => {
+    for (let i = 0; i < n; i++) v = Fp.sqr(v);
+    return v;
+  };
+  const b2 = Fp.mul(Fp.sqr(x), x);
+  const b3 = Fp.mul(Fp.sqr(b2), x);
+  const b6 = Fp.mul(sq(b3, 3), b3);
+  const b9 = Fp.mul(sq(b6, 3), b3);
+  const b11 = Fp.mul(sq(b9, 2), b2);
+  const b22 = Fp.mul(sq(b11, 11), b11);
+  const b44 = Fp.mul(sq(b22, 22), b22);
+  const b88 = Fp.mul(sq(b44, 44), b44);
+  const b176 = Fp.mul(sq(b88, 88), b88);
+  const b220 = Fp.mul(sq(b176, 44), b44);
+  const b222 = Fp.mul(sq(b220, 2), b2);
+  const b223 = Fp.mul(Fp.sqr(b222), x);
+  return Fp.mul(sq(b223, 223), b222);
 }
 
 // Mutates and returns the provided buffer in place. The final `bytes[56] = 0`
@@ -276,10 +277,21 @@ export const E448: EdwardsPointCons = /* @__PURE__ */ edwards(E448_CURVE, { Fp, 
  */
 export const x448: MontgomeryECDH = /* @__PURE__ */ (() => {
   const P = ed448_CURVE_p;
+  const blindLen = getMinHashLength(P);
+  const csprng = probeRandomBytes(randomBytes, blindLen);
   const powPminus2 = (x: bigint): bigint => {
-    const Pminus3div4 = ed448_pow_Pminus3div4(x);
-    const Pminus3 = pow2(Pminus3div4, _2n, P);
-    return mod(Pminus3 * x, P); // Pminus3 * x = Pminus2
+    const xn = Fp.create(x);
+    if (xn === _0n) return _0n;
+    // Blinded Euclidean inversion (~4x faster than Fermat x^(p-2)); decorrelates the
+    // extended-Euclidean loop count from secret `x`, with Fermat fallback when RNG is absent.
+    if (csprng !== undefined) {
+      const rb = abytes(csprng(blindLen), blindLen, 'randomBytes');
+      const b = mod(bytesToNumberLE(rb), P - _1n) + _1n;
+      return Fp.mul(Fp.inv(Fp.mul(b, xn)), b);
+    }
+    const Pminus3div4 = ed448_pow_Pminus3div4(xn);
+    const Pminus3 = Fp.sqr(Fp.sqr(Pminus3div4));
+    return Fp.mul(Pminus3, xn); // Pminus3 * x = Pminus2
   };
   return montgomery({
     P,

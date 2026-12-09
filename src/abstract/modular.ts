@@ -874,6 +874,112 @@ type FieldOpts = Partial<{
   allowedLengths?: readonly number[]; // for P521 (adds padding for smaller sizes); must stay > 0
   modFromBytes: boolean; // bls12-381 requires mod(n) instead of rejecting keys >= n
 }>;
+// Fast modular reducers for special prime fields where shift+mask beats V8 Knuth division (`% P`).
+// All reducers are mathematically identical to `mod(x, P)` for every bigint `x` (including negative
+// and oversized values): inputs within the fast bound use shift/mask folds, anything outside falls
+// back to `mod(x, P)`.
+const P_P521 = /* @__PURE__ */ BigInt(
+  '0x1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff'
+);
+const P_SECP256K1 = /* @__PURE__ */ BigInt(
+  '0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f'
+);
+const P_ED25519 = /* @__PURE__ */ BigInt(
+  '0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed'
+);
+const P_ED448 = /* @__PURE__ */ BigInt(
+  '0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffffff'
+);
+
+function createFieldMod(ORDER: bigint): (a: bigint) => bigint {
+  if (ORDER === P_P521) {
+    const _521n = BigInt(521);
+    const max = _1n << BigInt(1042);
+    const fold = (x: bigint): bigint => {
+      let r = (x & P_P521) + (x >> _521n);
+      r = (r & P_P521) + (r >> _521n);
+      return r >= P_P521 ? r - P_P521 : r;
+    };
+    return (a: bigint): bigint => {
+      if (a >= _0n) return a < max ? fold(a) : a % P_P521;
+      const neg = -a;
+      if (neg < max) {
+        const r = fold(neg);
+        return r === _0n ? _0n : P_P521 - r;
+      }
+      return mod(a, P_P521);
+    };
+  }
+  if (ORDER === P_SECP256K1) {
+    const _256n = BigInt(256);
+    const c = BigInt('0x1000003d1');
+    const mask = (_1n << _256n) - _1n;
+    const max = _1n << BigInt(516);
+    const fold = (x: bigint): bigint => {
+      let r = (x & mask) + c * (x >> _256n);
+      r = (r & mask) + c * (r >> _256n);
+      return r >= P_SECP256K1 ? r - P_SECP256K1 : r;
+    };
+    return (a: bigint): bigint => {
+      if (a >= _0n) return a < max ? fold(a) : a % P_SECP256K1;
+      const neg = -a;
+      if (neg < max) {
+        const r = fold(neg);
+        return r === _0n ? _0n : P_SECP256K1 - r;
+      }
+      return mod(a, P_SECP256K1);
+    };
+  }
+  if (ORDER === P_ED25519) {
+    const _19n = BigInt(19);
+    const _255n = BigInt(255);
+    const mask = (_1n << _255n) - _1n;
+    const max = _1n << BigInt(514);
+    const fold = (x: bigint): bigint => {
+      let r = (x & mask) + _19n * (x >> _255n);
+      r = (r & mask) + _19n * (r >> _255n);
+      return r >= P_ED25519 ? r - P_ED25519 : r;
+    };
+    return (a: bigint): bigint => {
+      if (a >= _0n) return a < max ? fold(a) : a % P_ED25519;
+      const neg = -a;
+      if (neg < max) {
+        const r = fold(neg);
+        return r === _0n ? _0n : P_ED25519 - r;
+      }
+      return mod(a, P_ED25519);
+    };
+  }
+  if (ORDER === P_ED448) {
+    const _224n = BigInt(224);
+    const _448n = BigInt(448);
+    const mask = (_1n << _448n) - _1n;
+    const max = _1n << BigInt(900);
+    const fold = (x: bigint): bigint => {
+      let h = x >> _448n;
+      let r = (x & mask) + (h << _224n) + h;
+      h = r >> _448n;
+      r = (r & mask) + (h << _224n) + h;
+      h = r >> _448n;
+      if (h !== _0n) r = (r & mask) + (h << _224n) + h;
+      return r >= P_ED448 ? r - P_ED448 : r;
+    };
+    return (a: bigint): bigint => {
+      if (a >= _0n) return a < max ? fold(a) : a % P_ED448;
+      const neg = -a;
+      if (neg < max) {
+        const r = fold(neg);
+        return r === _0n ? _0n : P_ED448 - r;
+      }
+      return mod(a, P_ED448);
+    };
+  }
+  return (a: bigint): bigint => {
+    const r = a % ORDER;
+    return r >= _0n ? r : ORDER + r;
+  };
+}
+
 // Keep the lazy sqrt cache off-instance so Field(...) can return a frozen object. Otherwise the
 // cached helper write would keep the field surface externally mutable.
 const FIELD_SQRT = new WeakMap<object, ReturnType<typeof FpSqrt>>();
@@ -886,6 +992,8 @@ class _Field implements IField<bigint> {
   readonly ONE = _1n;
   readonly _lengths?: readonly number[];
   private readonly _mod?: boolean;
+  private readonly _reduce: (a: bigint) => bigint;
+  private readonly _2P: bigint;
   constructor(ORDER: bigint, opts: FieldOpts = {}) {
     // ORDER <= 1 is degenerate: ONE would not be a valid field element and helpers like pow/inv
     // would stop modeling field arithmetic.
@@ -924,11 +1032,13 @@ class _Field implements IField<bigint> {
     this.ORDER = ORDER;
     this.BITS = nBitLength;
     this.BYTES = nByteLength;
+    this._reduce = createFieldMod(ORDER);
+    this._2P = ORDER + ORDER;
     Object.freeze(this);
   }
 
   create(num: bigint) {
-    return mod(num, this.ORDER);
+    return this._reduce(num);
   }
   isValid(num: bigint) {
     if (typeof num !== 'bigint')
@@ -946,29 +1056,42 @@ class _Field implements IField<bigint> {
     return (num & _1n) === _1n;
   }
   neg(num: bigint) {
-    return mod(-num, this.ORDER);
+    const P = this.ORDER;
+    if (num > _0n && num < P) return P - num;
+    if (num === _0n) return _0n;
+    return this._reduce(-num);
   }
   eql(lhs: bigint, rhs: bigint) {
     return lhs === rhs;
   }
 
   sqr(num: bigint) {
-    return mod(num * num, this.ORDER);
+    return this._reduce(num * num);
   }
   add(lhs: bigint, rhs: bigint) {
-    return mod(lhs + rhs, this.ORDER);
+    const s = lhs + rhs;
+    const P = this.ORDER;
+    if (s >= _0n && s < this._2P) return s >= P ? s - P : s;
+    return this._reduce(s);
   }
   sub(lhs: bigint, rhs: bigint) {
-    return mod(lhs - rhs, this.ORDER);
+    const d = lhs - rhs;
+    const P = this.ORDER;
+    if (d >= _0n && d < P) return d;
+    if (d < _0n && d >= -P) return d + P;
+    return this._reduce(d);
   }
   mul(lhs: bigint, rhs: bigint) {
-    return mod(lhs * rhs, this.ORDER);
+    return this._reduce(lhs * rhs);
   }
   pow(num: bigint, power: bigint): bigint {
-    return pow(num, power, this.ORDER);
+    const P = this.ORDER;
+    if (P === P_P521 || P === P_SECP256K1 || P === P_ED25519 || P === P_ED448)
+      return FpPow(this, num, power);
+    return pow(num, power, P);
   }
   div(lhs: bigint, rhs: bigint) {
-    return mod(lhs * invert(rhs, this.ORDER), this.ORDER);
+    return this._reduce(lhs * invert(rhs, this.ORDER));
   }
 
   // Same as above, but doesn't normalize

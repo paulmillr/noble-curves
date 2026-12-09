@@ -3,7 +3,7 @@ import { deepStrictEqual as eql } from 'node:assert';
 import { __TEST as montTest } from '../src/abstract/montgomery.ts';
 import { x25519 } from '../src/ed25519.ts';
 import { x448 } from '../src/ed448.ts';
-import { numberToBytesLE } from '../src/utils.ts';
+import { bitLen, numberToBytesLE } from '../src/utils.ts';
 
 describe('Montgomery low-order keys', () => {
   it('reject low-order public keys', () => {
@@ -75,30 +75,35 @@ describe('Montgomery cswap', () => {
     return mod(acc, P);
   };
 
-  it('cmask selects P / P + 1 from the low bit alone', () => {
+  it('cmask selects HIGH / (2*HIGH - 1) from the low bit alone', () => {
     for (const P of PRIMES) {
+      const high = 1n << BigInt(bitLen(P) + 2);
+      const swapMask = (high << 1n) - 1n;
+      const expected = (v: bigint) => ((v & 1n) === 0n ? high : swapMask);
       // Every value the ladder actually feeds cmask: `kx >> t` at every t, plus k itself.
       // A formula that mishandled wide or sparse inputs would show up here, not on small ints.
       for (let trial = 0; trial < 32; trial++) {
         const k = rnd(1n << 512n);
-        for (let t = 0n; t <= 512n; t++) eql(cmask(P, k >> t), P + ((k >> t) & 1n));
-        eql(cmask(P, k), P + (k & 1n));
+        for (let t = 0n; t <= 512n; t++) eql(cmask(P, k >> t), expected(k >> t));
+        eql(cmask(P, k), expected(k));
       }
-      for (let v = 0n; v < 128n; v++) eql(cmask(P, v), P + (v & 1n));
-      // The invariant the timing hardening rests on: cswap's multiplier is never 0n or 1n, avoiding
-      // those two special operand values there. Coordinates may still be 0n/1n, and none of this
-      // implies that BigInt arithmetic is constant-time.
-      for (const v of [0n, 1n, 2n, 255n, 1n << 400n, (1n << 400n) + 1n])
-        eql(cmask(P, v) >= P, true);
+      for (let v = 0n; v < 128n; v++) eql(cmask(P, v), expected(v));
+      // The invariant the timing hardening rests on: both masks share the exact same limb width
+      // with bit `bitLen(P) + 2` set, avoiding V8's zero-operand bitwise short-circuit.
+      for (const v of [0n, 1n, 2n, 255n, 1n << 400n, (1n << 400n) + 1n]) {
+        const m = cmask(P, v);
+        eql(m >= high && m < high << 1n, true);
+      }
     }
   });
 
-  it('cswap keeps on P and swaps on P + 1', () => {
+  it('cswap keeps on HIGH and swaps on (2*HIGH - 1)', () => {
     for (const P of PRIMES) {
+      const high = 1n << BigInt(bitLen(P) + 2);
       const keep = cmask(P, 0n);
       const swapMask = cmask(P, 1n);
       const swap = cswap(P);
-      eql([keep, swapMask], [P, P + 1n]);
+      eql([keep, swapMask], [high, (high << 1n) - 1n]);
       const vals = [0n, 1n, 2n, P - 1n, P - 2n, (P - 1n) / 2n];
       for (let i = 0; i < 24; i++) vals.push(rnd(P));
       for (const x of vals) {
@@ -108,7 +113,7 @@ describe('Montgomery cswap', () => {
           // Higher bits of the cmask input must not leak into the selection.
           eql(swap(cmask(P, 0xf0n), x, y), { x_2: x, x_3: y });
           eql(swap(cmask(P, 0xffn), x, y), { x_2: y, x_3: x });
-          // Outputs feed straight back into the ladder, which assumes canonical inputs.
+          // Outputs stay in range for canonical inputs.
           for (const r of [swap(keep, x, y), swap(swapMask, x, y)]) {
             eql(r.x_2 >= 0n && r.x_2 < P, true);
             eql(r.x_3 >= 0n && r.x_3 < P, true);
@@ -121,14 +126,12 @@ describe('Montgomery cswap', () => {
     }
   });
 
-  it('cswap requires canonical inputs', () => {
-    // Documented precondition, not a bug: cswap skips validation because it runs twice per
-    // ladder round. Pin the failure mode so nobody "optimizes" a caller into feeding it
-    // unreduced values - the kept side silently returns a wrong representative.
+  it('cswap handles lazy unreduced values below 2*P', () => {
+    // The ladder uses lazy positive fast reduction whose outputs stay < 2*P < HIGH.
     const P = 13n;
     const swap = cswap(P);
-    eql(swap(cmask(P, 0n), 14n, 3n), { x_2: 1n, x_3: 16n }); // 14 === 1 mod 13
-    eql(swap(cmask(P, 0n), 1n, 3n), { x_2: 1n, x_3: 3n }); // reduced: correct
+    eql(swap(cmask(P, 0n), 14n, 3n), { x_2: 14n, x_3: 3n });
+    eql(swap(cmask(P, 1n), 14n, 3n), { x_2: 3n, x_3: 14n });
   });
 
   it('cswap drives the ladder exactly like the RFC 7748 reference', () => {

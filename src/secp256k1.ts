@@ -22,7 +22,7 @@ import {
   isogenyMap,
   mapToCurveSimpleSWU,
 } from './abstract/hash-to-curve.ts';
-import { Field, mapHashToField, pow2 } from './abstract/modular.ts';
+import { Field, mapHashToField } from './abstract/modular.ts';
 import {
   type ECDSA,
   ecdsa,
@@ -56,32 +56,30 @@ const secp256k1_ENDO: EndomorphismOpts = {
 };
 
 const _0n = /* @__PURE__ */ BigInt(0);
-const _2n = /* @__PURE__ */ BigInt(2);
 
 /**
  * √n = n^((p+1)/4) for fields p = 3 mod 4. We unwrap the loop and multiply bit-by-bit.
  * (P+1n/4n).toString(2) would produce bits [223x 1, 0, 22x 1, 4x 0, 11, 00]
  */
 function sqrtMod(y: bigint): bigint {
-  const P = secp256k1_CURVE.p;
-  // prettier-ignore
-  const _3n = BigInt(3), _6n = BigInt(6), _11n = BigInt(11), _22n = BigInt(22);
-  // prettier-ignore
-  const _23n = BigInt(23), _44n = BigInt(44), _88n = BigInt(88);
-  const b2 = (y * y * y) % P; // x^3, 11
-  const b3 = (b2 * b2 * y) % P; // x^7
-  const b6 = (pow2(b3, _3n, P) * b3) % P;
-  const b9 = (pow2(b6, _3n, P) * b3) % P;
-  const b11 = (pow2(b9, _2n, P) * b2) % P;
-  const b22 = (pow2(b11, _11n, P) * b11) % P;
-  const b44 = (pow2(b22, _22n, P) * b22) % P;
-  const b88 = (pow2(b44, _44n, P) * b44) % P;
-  const b176 = (pow2(b88, _88n, P) * b88) % P;
-  const b220 = (pow2(b176, _44n, P) * b44) % P;
-  const b223 = (pow2(b220, _3n, P) * b3) % P;
-  const t1 = (pow2(b223, _23n, P) * b22) % P;
-  const t2 = (pow2(t1, _6n, P) * b2) % P;
-  const root = pow2(t2, _2n, P);
+  const sq = (x: bigint, n: number): bigint => {
+    for (let i = 0; i < n; i++) x = Fpk1.sqr(x);
+    return x;
+  };
+  const b2 = Fpk1.mul(Fpk1.sqr(y), y); // x^3, 11
+  const b3 = Fpk1.mul(Fpk1.sqr(b2), y); // x^7
+  const b6 = Fpk1.mul(sq(b3, 3), b3);
+  const b9 = Fpk1.mul(sq(b6, 3), b3);
+  const b11 = Fpk1.mul(sq(b9, 2), b2);
+  const b22 = Fpk1.mul(sq(b11, 11), b11);
+  const b44 = Fpk1.mul(sq(b22, 22), b22);
+  const b88 = Fpk1.mul(sq(b44, 44), b44);
+  const b176 = Fpk1.mul(sq(b88, 88), b88);
+  const b220 = Fpk1.mul(sq(b176, 44), b44);
+  const b223 = Fpk1.mul(sq(b220, 3), b3);
+  const t1 = Fpk1.mul(sq(b223, 23), b22);
+  const t2 = Fpk1.mul(sq(t1, 6), b2);
+  const root = sq(t2, 2);
   if (!Fpk1.eql(Fpk1.sqr(root), y)) throw new Error('Cannot find square root');
   return root;
 }

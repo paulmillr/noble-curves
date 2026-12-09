@@ -8,6 +8,7 @@
 import {
   abytes,
   aInRange,
+  bitLen,
   bytesToNumberLE,
   copyBytes,
   numberToBytesLE,
@@ -112,70 +113,51 @@ export type MontgomeryECDH = {
 //
 // RFC: "dummy = mask(swap) AND (x_2 XOR x_3), where mask(swap) is the all-1 or all-0 word of the
 // same length as x_2 and x_3". On fixed-width machine words both cases cost the same. BigInt has
-// no fixed width, so a {0n, 1n} selector does not: V8 short-circuits `0n * v` - and, identically,
-// `0n & v`, `v + 0n`, `v - 0n` - to a no-op, while `1n * v` is a real multiply. The ladder calls
-// this with swap = k_t XOR k_(t+1), which would make total running time a linear function of how
-// often adjacent bits of the secret scalar differ: remotely measurable, and worth ~4 bits of a
-// long-term key.
+// no fixed width, so a {0n, 1n} selector does not: V8 short-circuits `0n & v` and `v ^ 0n` to a
+// no-op, while `(-1n) & v` is real work. The ladder calls this with swap = k_t XOR k_(t+1), which
+// would make total running time depend on bit transitions of the secret scalar.
 //
-// So select with a full-width mask instead, and interpolate rather than mask off a dummy.
+// To avoid V8's zero-operand short-circuit without paying two 256/448-bit multiplications and
+// `% P` reductions per round, pin a sentinel bit `HIGH = 1n << (bitLen(P) + 2)` above all valid
+// coordinates (`0 <= x < 2*P < HIGH`):
+//   mask = HIGH                   (keep: bits below HIGH are 0)
+//   mask = (HIGH << 1n) - 1n      (swap: bits below HIGH are 1)
+//   t    = ((x_2 ^ x_3) | HIGH) & mask
+//   x_2' = (x_2 | HIGH) ^ t
+//   x_3' = (x_3 | HIGH) ^ t
+// Every operand in `&` and `^` has the exact same fixed limb count (sentinel bit set), even when
+// x_2 === 0n, x_3 === 0n, or swap === 0, and the sentinel bit cancels out automatically in the
+// final XOR.
 
 /**
- * Selector for cswap(): `P` to keep, `P + 1` to swap, chosen by the low bit of `swap`.
- * Higher bits are ignored, and `swap` is passed in whole rather than as a {0n, 1n} bit on
- * purpose: `P + (swap & _1n)` would short-circuit the addition whenever the bit is clear, which
- * is the very leak this construction avoids, one round-trip further down. Subtracting `swap`
- * with its low bit cleared keeps every operand full-width instead.
+ * Selector for cswap(): `HIGH` to keep, `(HIGH << 1n) - 1n` to swap, chosen by the low bit of
+ * `swap`. Both masks share the exact same BigInt limb count so bitwise cswap never hits V8's
+ * zero-operand short-circuit.
  * @param P - Field modulus.
  * @param swap - Value whose low bit selects; ignored above that bit.
- * @returns `P` when the low bit is clear, `P + 1` when it is set.
+ * @returns `HIGH` when the low bit is clear, `(HIGH << 1n) - 1n` when it is set.
  */
 function cmask(P: bigint, swap: bigint): bigint {
-  return P + swap - ((swap >> _1n) << _1n);
+  const high = _1n << BigInt(bitLen(P) + 2);
+  const masks = [high, (high << _1n) - _1n];
+  return masks[Number(swap & _1n)];
 }
 
 /**
- * Swap two field elements when `mask` is `P + 1`, keep them when it is `P`:
- *
- *   d    = 6P + x_3 - x_2
- *   x_2' = d * mask + x_2   (mod P)      x_3' = (x_2 + x_3) - x_2'
- *
- * The extra `6P * mask` vanishes modulo P, so `mask === P` leaves x_2 and `mask === P + 1`
- * leaves x_3. Without the offset, the reduction dividend changes sign with input order and crosses
- * BigInt limb boundaries; those classes measured differently on the tested Node/V8 build. For
- * canonical inputs, the deliberately left-associative `offset + x_3 - x_2` is between 5P and 7P,
- * keeping the dividend positive and in one word-count band for both RFC fields and masks. Six is
- * the smallest coefficient `c` for which the shared offset `cP` has that property.
- *
- * This reduced the tested sign/size timing ratios, but JavaScript BigInt has no constant-time
- * contract and the contents of the multiply and remainder still vary. Valid ladder states can
- * contain genuine zero coordinates; this construction does not mask those value-shape effects.
- * Computing `x_3'` independently as `((6P + x_2 - x_3) * mask + x_3) % P` is more symmetric.
- * On the tested Node/V8 build, it reduced the timing difference between keeping `(0, v)` and
- * swapping `(v, 0)`—both return `(0, v)`—from about 10%/13% for X25519/X448 to about 3%.
- * Successful calls cannot reach that zero-in-the-first-output case. For the case they can reach,
- * swapping `(0, v)` and keeping `(v, 0)` both return `(v, 0)`; the difference instead grew from
- * about 0.7%/1.1% to 2.7%/2.8%. The extra multiply/remainder also made public
- * `getSharedSecret()` about 16% slower. The retained one-remainder form measured about 2.5%
- * slower than the prior helper for public X25519 `getSharedSecret()` in the same environment.
- * x_3' falls out of the sum, which a swap leaves invariant: no second multiply or reduction is
- * needed. Bind `6P` once per field so production and the timing regression exercise the same
- * configured helper without paying for the multiplication in every ladder round.
- *
- * The returned function is called twice per ladder round, so it validates nothing. Both elements
- * MUST already be reduced mod P; unreduced input silently corrupts the kept-side output.
+ * Constant-width bitwise conditional swap of two non-negative coordinates `< 2*P`.
+ * Keeps `(x_2, x_3)` when `mask === HIGH` and swaps them when `mask === (HIGH << 1n) - 1n`.
+ * Both coordinates MUST satisfy `0 <= x < HIGH` (strictly above `2*P`, accommodating lazy
+ * un-canonicalized ladder states).
  * @param P - Field modulus.
  * @returns A field-bound swap function taking mask, x_2, and x_3.
  */
 function cswap(
   P: bigint
 ): (mask: bigint, x_2: bigint, x_3: bigint) => { x_2: bigint; x_3: bigint } {
-  const offset = BigInt(6) * P;
+  const high = _1n << BigInt(bitLen(P) + 2);
   return (mask: bigint, x_2: bigint, x_3: bigint): { x_2: bigint; x_3: bigint } => {
-    const sum = x_2 + x_3;
-    const d = offset + x_3 - x_2;
-    const a = (d * mask + x_2) % P;
-    return { x_2: a, x_3: sum - a };
+    const t = ((x_2 ^ x_3) | high) & mask;
+    return { x_2: (x_2 | high) ^ t, x_3: (x_3 | high) ^ t };
   };
 }
 
@@ -263,7 +245,6 @@ export function montgomery(curveDef: MontgomeryOpts): MontgomeryECDH {
   const randomBytes_ = rand === undefined ? randomBytes : rand;
 
   const montgomeryBits = is25519 ? 255 : 448;
-  const swap = cswap(P);
   const fieldLen = is25519 ? 32 : 56;
   const Gu = is25519 ? BigInt(9) : BigInt(5);
   // RFC 7748 #5:
@@ -280,6 +261,37 @@ export function montgomery(curveDef: MontgomeryOpts): MontgomeryECDH {
     : BigInt(4) * (_2n ** BigInt(445) - _1n);
   const maxScalar = minScalar + maxAdded + _1n; // (inclusive)
   const modP = (n: bigint) => mod(n, P);
+  // Fast positive lazy reducer for the two RFC 7748 primes (output strictly < 2*P < HIGH),
+  // avoiding V8 Knuth division (`% P`) inside the ladder loop. Custom primes fall back to `% P`.
+  const P25519 = (_1n << BigInt(255)) - BigInt(19);
+  const P448 = (_1n << BigInt(448)) - (_1n << BigInt(224)) - _1n;
+  const P2 = _2n * P;
+  const HIGH = _1n << BigInt(bitLen(P) + 2);
+  const MASKS: readonly [bigint, bigint] = [HIGH, (HIGH << _1n) - _1n];
+  let redP: (x: bigint) => bigint;
+  if (P === P25519) {
+    const M255 = (_1n << BigInt(255)) - _1n;
+    const _19n = BigInt(19);
+    const _255n = BigInt(255);
+    redP = (x: bigint): bigint => {
+      const r = (x & M255) + _19n * (x >> _255n);
+      return (r & M255) + _19n * (r >> _255n);
+    };
+  } else if (P === P448) {
+    const M448 = (_1n << BigInt(448)) - _1n;
+    const _224n = BigInt(224);
+    const _448n = BigInt(448);
+    redP = (x: bigint): bigint => {
+      let h = x >> _448n;
+      let r = (x & M448) + (h << _224n) + h;
+      h = r >> _448n;
+      r = (r & M448) + (h << _224n) + h;
+      h = r >> _448n;
+      return h === _0n ? r : (r & M448) + (h << _224n) + h;
+    };
+  } else {
+    redP = (x: bigint): bigint => x % P;
+  }
   const GuBytes = encodeU(Gu);
   function encodeU(u: bigint): Uint8Array<ArrayBuffer> {
     return numberToBytesLE(modP(u), fieldLen);
@@ -295,8 +307,11 @@ export function montgomery(curveDef: MontgomeryOpts): MontgomeryECDH {
     // - 1 through 2^448 - 1 for X448.
     return modP(bytesToNumberLE(_u));
   }
+  function decodeScalarBytes(scalar: Uint8Array): Uint8Array<ArrayBuffer> {
+    return adjustScalarBytes(copyBytes(abytes(scalar, fieldLen, 'scalar')));
+  }
   function decodeScalar(scalar: Uint8Array): bigint {
-    return bytesToNumberLE(adjustScalarBytes(copyBytes(abytes(scalar, fieldLen, 'scalar'))));
+    return bytesToNumberLE(decodeScalarBytes(scalar));
   }
   /**
    * u coordinates whose order divides the cofactor, on the curve and on its quadratic twist -
@@ -333,7 +348,7 @@ export function montgomery(curveDef: MontgomeryOpts): MontgomeryECDH {
     // multiplications amplify any residual key-dependent timing.
     const pointU = decodeU(u);
     if (lowOrderU.has(pointU)) throw new Error('invalid private or public key received');
-    const pu = montgomeryLadder(pointU, decodeScalar(scalar));
+    const pu = montgomeryLadder(pointU, decodeScalarBytes(scalar));
     // Unreachable for RFC 7748 clamped scalars, which are cofactor multiples smaller than the
     // group order; kept because adjustScalarBytes is caller-supplied.
     if (pu === _0n) throw new Error('invalid private or public key received');
@@ -355,53 +370,59 @@ export function montgomery(curveDef: MontgomeryOpts): MontgomeryECDH {
 
   /**
    * Montgomery x-only multiplication ladder for the selected X25519/X448 curve.
-   * @param pointU - decoded Montgomery u coordinate for the selected curve
-   * @param scalar - decoded clamped scalar by which the point is multiplied
+   * @param u - decoded Montgomery u coordinate for the selected curve
+   * @param scBytes - clamped secret scalar bytes
    * @returns resulting Montgomery u coordinate for the selected curve
    */
-  function montgomeryLadder(u: bigint, scalar: bigint): bigint {
+  function montgomeryLadder(u: bigint, scBytes: Uint8Array): bigint {
     aInRange('u', u, _0n, P);
-    aInRange('scalar', scalar, minScalar, maxScalar);
-    const k = scalar;
+    aInRange('scalar', bytesToNumberLE(scBytes), minScalar, maxScalar);
     // Use a full-width representative so the z_3 product needs reduction for every
-    // nonzero factor, even when the peer sends a small u. Keep x_3 reduced for cswap().
+    // nonzero factor, even when the peer sends a small u. Keep x_3 reduced.
     const x_1 = P + u;
     let x_2 = _1n;
     let z_2 = _0n;
     let x_3 = u;
     let z_3 = _1n;
-    // The RFC tracks `swap` across rounds to hold k_t XOR k_(t+1); the low bit of `kx >> t` is
-    // the same value, without the carried state. aInRange above pins bit (montgomeryBits - 1)
-    // of k set and everything above it clear, so `kx >> t` is never zero and its width is a
-    // function of t alone - never of a secret bit.
-    const kx = k ^ (k >> _1n);
-    for (let t = BigInt(montgomeryBits - 1); t >= _0n; t--) {
-      const mask = cmask(P, kx >> t);
-      ({ x_2, x_3 } = swap(mask, x_2, x_3));
-      ({ x_2: z_2, x_3: z_3 } = swap(mask, z_2, z_3));
+    // RFC 7748 §5 ladder: track previous bit as Smi to avoid per-round BigInt shifts,
+    // use fixed-width bitwise cswap, and keep all intermediate differences positive (+2P)
+    // so every product hits the positive fast prime reducer without `% P`.
+    let prevBit = 0;
+    for (let t = montgomeryBits - 1; t >= 0; t--) {
+      const bit = (scBytes[t >>> 3] >>> (t & 7)) & 1;
+      const mask = MASKS[bit ^ prevBit];
+      prevBit = bit;
+      let tx = ((x_2 ^ x_3) | HIGH) & mask;
+      x_2 = (x_2 | HIGH) ^ tx;
+      x_3 = (x_3 | HIGH) ^ tx;
+      let tz = ((z_2 ^ z_3) | HIGH) & mask;
+      z_2 = (z_2 | HIGH) ^ tz;
+      z_3 = (z_3 | HIGH) ^ tz;
 
       const A = x_2 + z_2;
-      const AA = modP(A * A);
-      const B = x_2 - z_2;
-      const BB = modP(B * B);
-      const E = AA - BB;
+      const AA = redP(A * A);
+      const B = P2 + x_2 - z_2;
+      const BB = redP(B * B);
+      const E = P2 + AA - BB;
       const C = x_3 + z_3;
-      const D = x_3 - z_3;
-      const DA = modP(D * A);
-      const CB = modP(C * B);
+      const D = P2 + x_3 - z_3;
+      const DA = redP(D * A);
+      const CB = redP(C * B);
       const dacb = DA + CB;
-      const da_cb = DA - CB;
-      x_3 = modP(dacb * dacb);
-      z_3 = modP(x_1 * modP(da_cb * da_cb));
-      x_2 = modP(AA * BB);
-      z_2 = modP(E * (AA + modP(a24 * E)));
+      const da_cb = P2 + DA - CB;
+      x_3 = redP(dacb * dacb);
+      z_3 = redP(x_1 * redP(da_cb * da_cb));
+      x_2 = redP(AA * BB);
+      z_2 = redP(E * (AA + redP(a24 * E)));
     }
-    // trailing cswap: the RFC's `swap` holds k_0 here, which is the low bit of k
-    const mask = cmask(P, k);
-    ({ x_2, x_3 } = swap(mask, x_2, x_3));
-    ({ x_2: z_2, x_3: z_3 } = swap(mask, z_2, z_3));
-    const z2 = powPminus2(z_2); // `Fp.pow(x, P - _2n)` is much slower equivalent
-    return modP(x_2 * z2); // Return x_2 * (z_2^(p - 2))
+    // trailing cswap: RFC's `swap` holds k_0 here (`prevBit`)
+    const mask = MASKS[prevBit];
+    const tx = ((x_2 ^ x_3) | HIGH) & mask;
+    x_2 = (x_2 | HIGH) ^ tx;
+    const tz = ((z_2 ^ z_3) | HIGH) & mask;
+    z_2 = (z_2 | HIGH) ^ tz;
+    const z2 = powPminus2(modP(z_2));
+    return modP(modP(x_2) * z2); // Return x_2 * (z_2^(p - 2))
   }
   const lengths = {
     secretKey: fieldLen,

@@ -629,7 +629,8 @@ export function weierstrass<T>(
   // Koblitz curves (a=0, e.g. secp256k1) skip the three a-multiplications per operation;
   // the selection depends only on public curve constants.
   const b3 = Fp.mul(CURVE.b, _3n);
-  const mulA = Fp.is0(CURVE.a) ? (_: T): T => Fp.ZERO : (x: T): T => Fp.mul(CURVE.a, x);
+  const isA0 = Fp.is0(CURVE.a);
+  const mulA = isA0 ? (_: T): T => Fp.ZERO : (x: T): T => Fp.mul(CURVE.a, x);
   // NIST curves (P256, P384, P521) have a = -3, which allows dedicated RCB formulas
   // (algorithms 4 and 6) that replace three a-multiplications with additions.
   // Intermediate add/sub results there stay unreduced (addN/subN): the next mul reduces them anyway;
@@ -862,6 +863,28 @@ export function weierstrass<T>(
         Z3 = Fp.add(Z3, Z3);
         return new Point(X3, Y3, Z3);
       }
+      if (isA0) {
+        // https://eprint.iacr.org/2015/1060, algorithm 9 (a = 0). Cost: 6M + 2S + 1*b3 + 9add.
+        let t0 = Fp.sqr(Y1);
+        let Z3 = Fp.addN(t0, t0);
+        Z3 = Fp.addN(Z3, Z3);
+        Z3 = Fp.addN(Z3, Z3);
+        let t1 = Fp.mul(Y1, Z1);
+        let t2 = Fp.sqr(Z1);
+        t2 = Fp.mul(b3, t2);
+        let X3 = Fp.mul(t2, Z3);
+        let Y3 = Fp.addN(t0, t2);
+        Z3 = Fp.mul(t1, Z3);
+        t1 = Fp.addN(t2, t2);
+        t2 = Fp.addN(t1, t2);
+        t0 = Fp.subN(t0, t2);
+        Y3 = Fp.mul(t0, Y3);
+        Y3 = Fp.add(X3, Y3);
+        t1 = Fp.mul(X1, Y1);
+        X3 = Fp.mul(t0, t1);
+        X3 = Fp.add(X3, X3);
+        return new Point(X3, Y3, Z3);
+      }
       let X3 = Fp.ZERO, Y3 = Fp.ZERO, Z3 = Fp.ZERO; // prettier-ignore
       let t0 = Fp.mul(X1, X1); // step 1
       let t1 = Fp.mul(Y1, Y1);
@@ -948,6 +971,41 @@ export function weierstrass<T>(
         Z3 = Fp.mul(t4, Z3);
         t1 = Fp.mul(t3, t0);
         Z3 = Fp.add(Z3, t1);
+        return new Point(X3, Y3, Z3);
+      }
+      if (isA0) {
+        // https://eprint.iacr.org/2015/1060, algorithm 7 (a = 0). Cost: 12M + 2*b3 + 19add.
+        let t0 = Fp.mul(X1, X2), t1 = Fp.mul(Y1, Y2), t2 = Fp.mul(Z1, Z2); // prettier-ignore
+        let t3 = Fp.addN(X1, Y1);
+        let t4 = Fp.addN(X2, Y2);
+        t3 = Fp.mul(t3, t4);
+        t4 = Fp.addN(t0, t1);
+        t3 = Fp.subN(t3, t4);
+        t4 = Fp.addN(Y1, Z1);
+        let X3 = Fp.addN(Y2, Z2);
+        t4 = Fp.mul(t4, X3);
+        X3 = Fp.addN(t1, t2);
+        t4 = Fp.subN(t4, X3);
+        X3 = Fp.addN(X1, Z1);
+        let Y3 = Fp.addN(X2, Z2);
+        X3 = Fp.mul(X3, Y3);
+        Y3 = Fp.addN(t0, t2);
+        Y3 = Fp.subN(X3, Y3);
+        X3 = Fp.addN(t0, t0);
+        t0 = Fp.addN(X3, t0);
+        t2 = Fp.mul(b3, t2);
+        let Z3 = Fp.addN(t1, t2);
+        t1 = Fp.subN(t1, t2);
+        Y3 = Fp.mul(b3, Y3);
+        X3 = Fp.mul(t4, Y3);
+        t2 = Fp.mul(t3, t1);
+        X3 = Fp.sub(t2, X3);
+        Y3 = Fp.mul(Y3, t0);
+        t1 = Fp.mul(t1, Z3);
+        Y3 = Fp.add(t1, Y3);
+        t0 = Fp.mul(t0, t3);
+        Z3 = Fp.mul(Z3, t4);
+        Z3 = Fp.add(Z3, t0);
         return new Point(X3, Y3, Z3);
       }
       let X3 = Fp.ZERO, Y3 = Fp.ZERO, Z3 = Fp.ZERO; // prettier-ignore
