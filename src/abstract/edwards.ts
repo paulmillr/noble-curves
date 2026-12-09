@@ -10,6 +10,7 @@ import {
   abytes,
   aInRange,
   asafenumber,
+  bitLen,
   bytesToHex,
   bytesToNumberLE,
   concatBytes,
@@ -34,7 +35,7 @@ import {
   type CurvePoint,
   type CurvePointCons,
 } from './curve.ts';
-import { FpLegendre, type IField } from './modular.ts';
+import { FpInvertBatch, FpLegendre, type IField } from './modular.ts';
 
 // Be friendly to bad ECMAScript parsers by not using bigint literals
 // prettier-ignore
@@ -265,6 +266,49 @@ export interface EdDSA {
   lengths: CurveLengths;
 }
 
+// Internal fast-verify hook registered by edwards() and consumed by eddsa(), avoiding public API
+// additions on Point / Point.prototype.
+type EdFastVerify = (R: EdwardsPoint, A: EdwardsPoint, s: bigint, k: bigint) => boolean;
+const ED_FAST_VERIFY = new WeakMap<EdwardsPointCons, EdFastVerify>();
+
+function edWnafDigits(n: bigint, W: number): number[] {
+  const size = 1 << W;
+  const half = size >> 1;
+  const mask = BigInt(size - 1);
+  const d: number[] = [];
+  while (n > _0n) {
+    let w = 0;
+    if (n & _1n) {
+      w = Number(n & mask);
+      if (w >= half) w -= size;
+      n -= BigInt(w);
+    }
+    d.push(w);
+    n >>= _1n;
+  }
+  return d;
+}
+
+// Half-GCD (truncated Extended Euclidean Algorithm): finds (v1, v2) with 0 < v1 <= ceil(sqrt(n)),
+// |v2| < bound ~ sqrt(n), and v1 * k ≡ v2 (mod n). Halves the doubling chain in EdDSA verify.
+function halfGcd(k: bigint, n: bigint): { v1: bigint; v2: bigint } {
+  const bound = _1n << BigInt((bitLen(n) + 1) >> 1);
+  let r0 = n;
+  let r1 = k;
+  let t0 = _0n;
+  let t1 = _1n;
+  while (r1 >= bound) {
+    const q = r0 / r1;
+    const r2 = r0 - q * r1;
+    const t2 = t0 - q * t1;
+    r0 = r1;
+    r1 = r2;
+    t0 = t1;
+    t1 = t2;
+  }
+  return t1 < _0n ? { v1: -t1, v2: -r1 } : { v1: t1, v2: r1 };
+}
+
 // Affine Edwards-equation check only; this does not prove subgroup membership, canonical
 // encoding, prime-order base-point requirements, or identity exclusion.
 function isEdValidXY(Fp: IField<bigint>, CURVE: EdwardsOpts, x: bigint, y: bigint): boolean {
@@ -351,11 +395,193 @@ export function edwards(params: EdwardsOpts, extraOpts: EdwardsExtraOpts = {}): 
 
   // Multiplication by param `a` sits on the double() / add() hot paths. For the common twists
   // a=-1 (ed25519, jubjub) and a=1 (ed448) the full field multiplication is replaced with
-  // negation / identity. Selection depends only on public curve constants.
-  const mulA =
-    Fp.eql(CURVE.a, Fp.neg(Fp.ONE)) ? (x: bigint): bigint => Fp.neg(x)
-    : Fp.eql(CURVE.a, Fp.ONE) ? (x: bigint): bigint => x
-    : (x: bigint): bigint => Fp.mul(CURVE.a, x); // prettier-ignore
+  // negation / identity, and dedicated Niels / mixed-add / skip-T doubling formulas apply.
+  const isAm1 = Fp.eql(CURVE.a, Fp.neg(Fp.ONE));
+  const isA1 = Fp.eql(CURVE.a, Fp.ONE);
+  const d2 = Fp.add(CURVE.d, CURVE.d);
+  const mulA = isAm1
+    ? (x: bigint): bigint => Fp.neg(x)
+    : isA1
+      ? (x: bigint): bigint => x
+      : (x: bigint): bigint => Fp.mul(CURVE.a, x);
+
+  // Fast internal projective/extended kernels (no intermediate Point allocations or T3 on
+  // consecutive doublings). `dblNoT` omits T3 = E*H (7 ops vs 8 ops).
+  function dblNoT(X1: bigint, Y1: bigint, Z1: bigint): [bigint, bigint, bigint] {
+    if (isA1) {
+      // dbl-2008-bbjlp (a = 1): 3M + 4S
+      const x1y1 = Fp.addN(X1, Y1);
+      const B = Fp.sqr(x1y1);
+      const C = Fp.sqr(X1);
+      const D = Fp.sqr(Y1);
+      const E = Fp.addN(C, D);
+      const H = Fp.sqr(Z1);
+      const J = Fp.subN(E, Fp.addN(H, H));
+      return [Fp.mul(Fp.subN(B, E), J), Fp.mul(E, Fp.subN(C, D)), Fp.mul(E, J)];
+    }
+    const A = Fp.sqr(X1);
+    const B = Fp.sqr(Y1);
+    const C = Fp.mul(Fp.sqr(Z1), _2n);
+    const D = mulA(A);
+    const x1y1 = Fp.addN(X1, Y1);
+    const E = Fp.sub(Fp.subN(Fp.sqr(x1y1), A), B);
+    const G = Fp.addN(D, B);
+    const F = Fp.subN(G, C);
+    const H = Fp.subN(D, B);
+    return [Fp.mul(E, F), Fp.mul(G, H), Fp.mul(F, G)];
+  }
+  function dblWithT(X1: bigint, Y1: bigint, Z1: bigint): [bigint, bigint, bigint, bigint] {
+    if (isA1) {
+      const x1y1 = Fp.addN(X1, Y1);
+      const B = Fp.sqr(x1y1);
+      const C = Fp.sqr(X1);
+      const D = Fp.sqr(Y1);
+      const E = Fp.addN(C, D);
+      const H = Fp.sqr(Z1);
+      const J = Fp.subN(E, Fp.addN(H, H));
+      const bme = Fp.subN(B, E);
+      const cmd = Fp.subN(C, D);
+      return [Fp.mul(bme, J), Fp.mul(E, cmd), Fp.mul(E, J), Fp.mul(bme, cmd)];
+    }
+    const A = Fp.sqr(X1);
+    const B = Fp.sqr(Y1);
+    const C = Fp.mul(Fp.sqr(Z1), _2n);
+    const D = mulA(A);
+    const x1y1 = Fp.addN(X1, Y1);
+    const E = Fp.sub(Fp.subN(Fp.sqr(x1y1), A), B);
+    const G = Fp.addN(D, B);
+    const F = Fp.subN(G, C);
+    const H = Fp.subN(D, B);
+    return [Fp.mul(E, F), Fp.mul(G, H), Fp.mul(F, G), Fp.mul(E, H)];
+  }
+  function addExtRaw(
+    X1: bigint, Y1: bigint, Z1: bigint, T1: bigint,
+    X2: bigint, Y2: bigint, Z2: bigint, T2: bigint
+  ): [bigint, bigint, bigint, bigint] {
+    if (isAm1) {
+      // add-2008-hwcd-3 (a = -1, complete): 8M + 1*(2d)
+      const A = Fp.mul(Fp.subN(Y1, X1), Fp.subN(Y2, X2));
+      const B = Fp.mul(Fp.addN(Y1, X1), Fp.addN(Y2, X2));
+      const C = Fp.mul(Fp.mul(T1, d2), T2);
+      const z1z2 = Fp.mul(Z1, Z2);
+      const D = Fp.addN(z1z2, z1z2);
+      const E = Fp.subN(B, A);
+      const F = Fp.subN(D, C);
+      const G = Fp.addN(D, C);
+      const H = Fp.addN(B, A);
+      return [Fp.mul(E, F), Fp.mul(G, H), Fp.mul(F, G), Fp.mul(E, H)];
+    }
+    const { d } = CURVE;
+    const A = Fp.mul(X1, X2);
+    const B = Fp.mul(Y1, Y2);
+    const C = Fp.mul(Fp.mul(T1, d), T2);
+    const D = Fp.mul(Z1, Z2);
+    const E = Fp.sub(Fp.subN(Fp.mulN(Fp.addN(X1, Y1), Fp.addN(X2, Y2)), A), B);
+    const F = Fp.subN(D, C);
+    const G = Fp.addN(D, C);
+    const H = Fp.sub(B, mulA(A));
+    return [Fp.mul(E, F), Fp.mul(G, H), Fp.mul(F, G), Fp.mul(E, H)];
+  }
+  // Mixed affine addition (Z2 = 1):
+  // - For a = -1 (Niels): table stores (u = y+x, v = y-x, w = 2*d*x*y); 7M (6M without T3).
+  // - For a != -1 (e.g. Ed448 a = 1): table stores (u = x, v = y, w = d*x*y); 8M (7M without T3).
+  type EdMixedTable = { u: bigint[]; v: bigint[]; w: bigint[] };
+  function buildOddMixedTable(p: Point, count: number): EdMixedTable {
+    const [dX, dY, dZ, dT] = dblWithT(p.X, p.Y, p.Z);
+    const Xs: bigint[] = new Array(count);
+    const Ys: bigint[] = new Array(count);
+    const Zs: bigint[] = new Array(count);
+    let cX = p.X, cY = p.Y, cZ = p.Z, cT = p.T;
+    Xs[0] = cX; Ys[0] = cY; Zs[0] = cZ;
+    for (let i = 1; i < count; i++) {
+      [cX, cY, cZ, cT] = addExtRaw(cX, cY, cZ, cT, dX, dY, dZ, dT);
+      Xs[i] = cX; Ys[i] = cY; Zs[i] = cZ;
+    }
+    const invZ = FpInvertBatch(Fp, Zs, true);
+    const u: bigint[] = new Array(count);
+    const v: bigint[] = new Array(count);
+    const w: bigint[] = new Array(count);
+    const { d } = CURVE;
+    for (let i = 0; i < count; i++) {
+      const iz = invZ[i];
+      const x = Fp.mul(Xs[i], iz);
+      const y = Fp.mul(Ys[i], iz);
+      if (isAm1) {
+        u[i] = Fp.add(y, x);
+        v[i] = Fp.sub(y, x);
+        w[i] = Fp.mul(Fp.mul(x, y), d2);
+      } else {
+        u[i] = x;
+        v[i] = y;
+        w[i] = Fp.mul(Fp.mul(x, y), d);
+      }
+    }
+    return { u, v, w };
+  }
+  function addMixedRaw(
+    X1: bigint, Y1: bigint, Z1: bigint, T1: bigint,
+    u2: bigint, v2: bigint, w2: bigint,
+    neg: boolean,
+    needT: boolean
+  ): [bigint, bigint, bigint, bigint] {
+    if (isAm1) {
+      // Negating Niels (y+x, y-x, 2dxy) swaps (u2, v2) and negates w2.
+      const ypx = neg ? v2 : u2;
+      const ymx = neg ? u2 : v2;
+      const t2d = neg ? Fp.neg(w2) : w2;
+      const A = Fp.mul(Fp.subN(Y1, X1), ymx);
+      const B = Fp.mul(Fp.addN(Y1, X1), ypx);
+      const C = Fp.mul(T1, t2d);
+      const D = Fp.addN(Z1, Z1);
+      const E = Fp.subN(B, A);
+      const F = Fp.subN(D, C);
+      const G = Fp.addN(D, C);
+      const H = Fp.addN(B, A);
+      return [Fp.mul(E, F), Fp.mul(G, H), Fp.mul(F, G), needT ? Fp.mul(E, H) : _0n];
+    }
+    const x2 = neg ? Fp.neg(u2) : u2;
+    const y2 = v2;
+    const dT2 = neg ? Fp.neg(w2) : w2;
+    const A = Fp.mul(X1, x2);
+    const B = Fp.mul(Y1, y2);
+    const C = Fp.mul(T1, dT2);
+    const D = Z1;
+    const E = Fp.sub(Fp.subN(Fp.mulN(Fp.addN(X1, Y1), Fp.addN(x2, y2)), A), B);
+    const F = Fp.subN(D, C);
+    const G = Fp.addN(D, C);
+    const H = Fp.sub(B, mulA(A));
+    return [Fp.mul(E, F), Fp.mul(G, H), Fp.mul(F, G), needT ? Fp.mul(E, H) : _0n];
+  }
+  // Shared vartime walk with batch-normalized Niels/mixed tables and skip-T doublings.
+  function edWalkUnsafe(points: Point[], scalars: bigint[], W: number): [bigint, bigint, bigint, bigint] {
+    const count = 1 << (W - 2);
+    const tables = points.map((p) => buildOddMixedTable(p, count));
+    const digits = scalars.map((s) => edWnafDigits(s, W));
+    let max = 0;
+    for (const d of digits) if (d.length > max) max = d.length;
+    let X = _0n, Y = _1n, Z = _1n, T = _0n;
+    const nPts = digits.length;
+    for (let bit = max - 1; bit >= 0; bit--) {
+      // Find last active point at this bit so intermediate adds can also omit T3.
+      let lastActive = -1;
+      for (let i = 0; i < nPts; i++) if (digits[i][bit]) lastActive = i;
+      const needT = lastActive !== -1 || bit === 0;
+      if (bit !== max - 1) {
+        if (needT) [X, Y, Z, T] = dblWithT(X, Y, Z);
+        else [X, Y, Z] = dblNoT(X, Y, Z);
+      }
+      for (let i = 0; i < nPts; i++) {
+        const w = digits[i][bit];
+        if (w) {
+          const idx = (Math.abs(w) - 1) >> 1;
+          const tab = tables[i];
+          const outT = i < lastActive || bit === 0;
+          [X, Y, Z, T] = addMixedRaw(X, Y, Z, T, tab.u[idx], tab.v[idx], tab.w[idx], w < 0, outT);
+        }
+      }
+    }
+    return [X, Y, Z, T];
+  }
 
   /** Asserts coordinate is valid: 0 <= n < Fp.ORDER. */
   function acoord(title: string, n: bigint, banZero = false) {
@@ -509,44 +735,25 @@ export function edwards(params: EdwardsOpts, extraOpts: EdwardsExtraOpts = {}): 
     // https://hyperelliptic.org/EFD/g1p/auto-twisted-extended.html#doubling-dbl-2008-hwcd
     // Cost: 4M + 4S + 1*a + 6add + 1*2.
     double(): Point {
-      const { X: X1, Y: Y1, Z: Z1 } = this;
-      const A = Fp.sqr(X1); // A = X12
-      const B = Fp.sqr(Y1); // B = Y12
-      const C = Fp.mul(Fp.sqr(Z1), _2n); // C = 2*Z12
-      const D = mulA(A); // D = a*A
-      const x1y1 = Fp.addN(X1, Y1);
-      const E = Fp.sub(Fp.subN(Fp.sqr(x1y1), A), B); // E = (X1+Y1)2-A-B
-      const G = Fp.addN(D, B); // G = D+B
-      const F = Fp.subN(G, C); // F = G-C
-      const H = Fp.subN(D, B); // H = D-B
-      const X3 = Fp.mul(E, F); // X3 = E*F
-      const Y3 = Fp.mul(G, H); // Y3 = G*H
-      const T3 = Fp.mul(E, H); // T3 = E*H
-      const Z3 = Fp.mul(F, G); // Z3 = F*G
+      const [X3, Y3, Z3, T3] = dblWithT(this.X, this.Y, this.Z);
       return new Point(X3, Y3, Z3, T3);
     }
 
     // Fast algo for adding 2 Extended Points.
     // https://hyperelliptic.org/EFD/g1p/auto-twisted-extended.html#addition-add-2008-hwcd
-    // Cost: 9M + 1*a + 1*d + 7add.
+    // Cost: 8M + 1*(2d) for a=-1 (add-2008-hwcd-3); 9M + 1*a + 1*d for generic a.
     add(other: Point) {
       aedpoint(other);
-      const { d } = CURVE;
-      const { X: X1, Y: Y1, Z: Z1, T: T1 } = this;
-      const { X: X2, Y: Y2, Z: Z2, T: T2 } = other;
-      const A = Fp.mul(X1, X2); // A = X1*X2
-      const B = Fp.mul(Y1, Y2); // B = Y1*Y2
-      const C = Fp.mul(Fp.mulN(T1, d), T2); // C = T1*d*T2
-      const D = Fp.mul(Z1, Z2); // D = Z1*Z2
-      // E = (X1+Y1)*(X2+Y2)-A-B
-      const E = Fp.sub(Fp.subN(Fp.mulN(Fp.addN(X1, Y1), Fp.addN(X2, Y2)), A), B);
-      const F = Fp.subN(D, C); // F = D-C
-      const G = Fp.addN(D, C); // G = D+C
-      const H = Fp.sub(B, mulA(A)); // H = B-a*A
-      const X3 = Fp.mul(E, F); // X3 = E*F
-      const Y3 = Fp.mul(G, H); // Y3 = G*H
-      const T3 = Fp.mul(E, H); // T3 = E*H
-      const Z3 = Fp.mul(F, G); // Z3 = F*G
+      const [X3, Y3, Z3, T3] = addExtRaw(
+        this.X,
+        this.Y,
+        this.Z,
+        this.T,
+        other.X,
+        other.Y,
+        other.Z,
+        other.T
+      );
       return new Point(X3, Y3, Z3, T3);
     }
 
@@ -579,6 +786,11 @@ export function edwards(params: EdwardsOpts, extraOpts: EdwardsExtraOpts = {}): 
       if (!Fn.isValid(scalar)) throw new RangeError('invalid scalar: expected 0 <= sc < curve.n');
       if (scalar === _0n) return Point.ZERO;
       if (this.is0() || scalar === _1n) return this;
+      if (!wnaf.hasWindowSize(this) && Fn.BITS >= 32) {
+        const W = Fn.BITS >= 384 ? 5 : 4;
+        const [X, Y, Z, T] = edWalkUnsafe([this], [scalar], W);
+        return new Point(X, Y, Z, T);
+      }
       return wnaf.mulUnsafe(this, scalar, normalize);
     }
 
@@ -653,6 +865,43 @@ export function edwards(params: EdwardsOpts, extraOpts: EdwardsExtraOpts = {}): 
   // Enable W=6 wNAF precomputes. Slows down first publicKey computation.
   // Disable for tiny toy curves, with scalar fields < 6 bits.
   if (wnaf.bits >= 6) Point.BASE.precompute(6);
+  // Register fast EdDSA verification kernel: Half-GCD halves the doubling chain of
+  // [h](R + kA - sB) = 0 into [h](v1*R + v2*A - (v1*s mod n)*B) = 0 with |v1|, |v2| < sqrt(n),
+  // evaluated with batch-normalized Niels/mixed tables and skip-T doublings.
+  if (Fn.BITS >= 64) {
+    ED_FAST_VERIFY.set(Point, (R: EdwardsPoint, A: EdwardsPoint, s: bigint, k: bigint): boolean => {
+      if (k === _0n) {
+        const SB = Point.BASE.multiplyUnsafe(s);
+        return (R as Point).subtract(SB).clearCofactor().is0();
+      }
+      const { v1, v2 } = halfGcd(k, Fn.ORDER);
+      const ws = Fn.create(v1 * s);
+      const SB = Point.BASE.multiplyUnsafe(ws);
+      const v2neg = v2 < _0n;
+      const v2abs = v2neg ? -v2 : v2;
+      const pA = v2neg ? (A as Point).negate() : (A as Point);
+      const W = Fn.BITS >= 384 ? 5 : 4;
+      let [X, Y, Z, T] =
+        v2abs === _0n
+          ? edWalkUnsafe([R as Point], [v1], W)
+          : edWalkUnsafe([R as Point, pA], [v1, v2abs], W);
+      // Add -SB = (-SB.X, SB.Y, SB.Z, -SB.T)
+      [X, Y, Z] = addExtRaw(X, Y, Z, T, Fp.neg(SB.X), SB.Y, SB.Z, Fp.neg(SB.T));
+      // Clear cofactor h using skip-T doublings for common h = 1, 2, 4, 8
+      if (cofactor === _2n) [X, Y, Z] = dblNoT(X, Y, Z);
+      else if (cofactor === _4n) {
+        [X, Y, Z] = dblNoT(X, Y, Z);
+        [X, Y, Z] = dblNoT(X, Y, Z);
+      } else if (cofactor === _8n) {
+        [X, Y, Z] = dblNoT(X, Y, Z);
+        [X, Y, Z] = dblNoT(X, Y, Z);
+        [X, Y, Z] = dblNoT(X, Y, Z);
+      } else if (cofactor !== _1n) {
+        return new Point(X, Y, Z, Fp.mul(Fp.mul(X, Y), Fp.inv(Z))).clearCofactor().is0();
+      }
+      return Fp.is0(X) && Fp.eql(Y, Z);
+    });
+  }
   Object.freeze(Point.prototype);
   Object.freeze(Point);
   return Point;
@@ -984,7 +1233,8 @@ export function eddsa(Point: EdwardsPointCons, cHash: FHash, eddsaOpts: EdDSAOpt
     const mid = len / 2;
     const r = sig.subarray(0, mid);
     const s = bytesToNumberLE(sig.subarray(mid, len));
-    let A, R, SB;
+    if (!Fn.isValid(s)) return false;
+    let A, R;
     try {
       // ZIP-215 is more permissive than RFC 8032 / NIST186-5. Use it only for wrappers that
       // explicitly want consensus-style unreduced encoding acceptance.
@@ -992,7 +1242,6 @@ export function eddsa(Point: EdwardsPointCons, cHash: FHash, eddsaOpts: EdDSAOpt
       // zip215=false: 0 <= y < P (2^255-19 for ed25519)
       A = Point.fromBytes(publicKey, zip215);
       R = Point.fromBytes(r, zip215);
-      SB = BASE.multiplyUnsafe(s); // 0 <= s < l is done inside
     } catch (error) {
       return false;
     }
@@ -1006,6 +1255,9 @@ export function eddsa(Point: EdwardsPointCons, cHash: FHash, eddsaOpts: EdDSAOpt
     // ZIP-215 accepts noncanonical / unreduced point encodings, so the challenge hash must use the
     // exact signature/public-key bytes rather than canonicalized re-encodings of the decoded points.
     const k = hashDomainToScalar(context, r, publicKey, msg);
+    const fastVerify = ED_FAST_VERIFY.get(Point);
+    if (fastVerify !== undefined) return fastVerify(R, A, s, k);
+    const SB = BASE.multiplyUnsafe(s);
     const RkA = R.add(A.multiplyUnsafe(k));
     // Check the cofactored verification equation via the curve cofactor h.
     // [h][S]B = [h]R + [h][k]A'

@@ -60,7 +60,7 @@ import {
   type CurvePointCons,
 } from './curve.ts';
 import { DER } from './der.ts';
-import { getMinHashLength, invertCt, mapHashToField, type IField } from './modular.ts';
+import { FpInvertBatch, getMinHashLength, invertCt, mapHashToField, type IField } from './modular.ts';
 
 /** Shared affine point shape used by Weierstrass helpers. */
 export type { AffinePoint };
@@ -481,6 +481,24 @@ export interface ECDSA extends ECDH {
 // prettier-ignore
 const _0n = /* @__PURE__ */ BigInt(0), _1n = /* @__PURE__ */ BigInt(1), _2n = /* @__PURE__ */ BigInt(2), _3n = /* @__PURE__ */ BigInt(3), _4n = /* @__PURE__ */ BigInt(4);
 
+function wWnafDigits(n: bigint, W: number): number[] {
+  const size = 1 << W;
+  const half = size >> 1;
+  const mask = BigInt(size - 1);
+  const d: number[] = [];
+  while (n > _0n) {
+    let w = 0;
+    if (n & _1n) {
+      w = Number(n & mask);
+      if (w >= half) w -= size;
+      n -= BigInt(w);
+    }
+    d.push(w);
+    n >>= _1n;
+  }
+  return d;
+}
+
 /**
  * Creates weierstrass Point constructor, based on specified curve options.
  *
@@ -637,6 +655,309 @@ export function weierstrass<T>(
   // only the final X3, Y3, Z3 are normalized.
   const isAm3 = Fp.eql(CURVE.a, Fp.neg(Fp.mul(Fp.ONE, _3n)));
   const B = CURVE.b;
+  // Prime-field Jacobian acceleration for a = 0 (secp256k1, BN254/BLS12-381 G1) and a = -3
+  // (P-256, P-384, P-521): dbl-2009-l (2M+5S) / dbl-2001-b (3M+5S) + madd-2007-bl (7M+4S).
+  const useJacobian = typeof CURVE.a === 'bigint' && (isA0 || isAm3) && Fn.BITS >= 32;
+  const FpB = Fp as unknown as IField<bigint>;
+  const P_MOD = FpB.ORDER;
+  const ctBlindRng =
+    useJacobian && cofactor === _1n && Fn.BITS >= 64 && (CURVE_ORDER & _1n) === _1n
+      ? probeRandomBytes(randomBytes, 16)
+      : undefined;
+  // Direct inline reduction for Jacobian hot loops (avoids per-op Fp method dispatch overhead).
+  // For Mersenne/pseudo-Mersenne primes (P-521, secp256k1) FpB.create() uses fast shift/mask
+  // folds; for general primes (P-256, P-384) inline `% P_MOD` is fastest in V8.
+  const isFastPrime =
+    P_MOD === (_1n << BigInt(521)) - _1n || P_MOD === (_1n << BigInt(256)) - BigInt('0x1000003d1');
+  const jMod = isFastPrime
+    ? (x: bigint): bigint => FpB.create(x)
+    : (x: bigint): bigint => {
+        const r = x % P_MOD;
+        return r >= _0n ? r : r + P_MOD;
+      };
+
+  function jDbl(X1: bigint, Y1: bigint, Z1: bigint): [bigint, bigint, bigint] {
+    if (isA0) {
+      // https://hyperelliptic.org/EFD/g1p/auto-shortw-jacobian-0.html#doubling-dbl-2009-l (2M+5S)
+      const A = jMod(X1 * X1);
+      const B = jMod(Y1 * Y1);
+      const C = jMod(B * B);
+      const x1b = X1 + B;
+      const D = (jMod(x1b * x1b) - A - C) << _1n;
+      const E = A + A + A;
+      const F = jMod(E * E);
+      const X3 = jMod(F - (D << _1n));
+      const Y3 = jMod(E * (D - X3) - (C << _3n));
+      const Z3 = jMod(Y1 * (Z1 << _1n));
+      return [X3, Y3, Z3];
+    }
+    // https://hyperelliptic.org/EFD/g1p/auto-shortw-jacobian-3.html#doubling-dbl-2001-b (3M+5S)
+    const delta = jMod(Z1 * Z1);
+    const gamma = jMod(Y1 * Y1);
+    const beta = jMod(X1 * gamma);
+    const alpha = jMod(_3n * jMod((X1 - delta) * (X1 + delta)));
+    const X3 = jMod(alpha * alpha - (beta << _3n));
+    const y1z1 = Y1 + Z1;
+    const Z3 = jMod(y1z1 * y1z1 - gamma - delta);
+    const Y3 = jMod(alpha * ((beta << _2n) - X3) - (jMod(gamma * gamma) << _3n));
+    return [X3, Y3, Z3];
+  }
+
+  function jMadd(
+    X1: bigint,
+    Y1: bigint,
+    Z1: bigint,
+    x2: bigint,
+    y2: bigint
+  ): [bigint, bigint, bigint] {
+    if (Z1 === _0n) return [x2, y2, _1n];
+    // https://hyperelliptic.org/EFD/g1p/auto-shortw-jacobian.html#addition-madd-2007-bl (7M+4S)
+    const Z1Z1 = jMod(Z1 * Z1);
+    const U2 = jMod(x2 * Z1Z1);
+    const S2 = jMod(jMod(y2 * Z1) * Z1Z1);
+    const H = jMod(U2 - X1);
+    const r = jMod(S2 - Y1) << _1n;
+    if (H === _0n) return r === _0n ? jDbl(X1, Y1, Z1) : [_0n, _1n, _0n];
+    const HH = jMod(H * H);
+    const I = HH << _2n;
+    const J = jMod(H * I);
+    const V = jMod(X1 * I);
+    const X3 = jMod(r * r - J - (V << _1n));
+    const Y3 = jMod(r * (V - X3) - (jMod(Y1 * J) << _1n));
+    const z1h = Z1 + H;
+    const Z3 = jMod(z1h * z1h - Z1Z1 - HH);
+    return [X3, Y3, Z3];
+  }
+
+  function jAdd(
+    X1: bigint,
+    Y1: bigint,
+    Z1: bigint,
+    X2: bigint,
+    Y2: bigint,
+    Z2: bigint
+  ): [bigint, bigint, bigint] {
+    if (Z1 === _0n) return [X2, Y2, Z2];
+    if (Z2 === _0n) return [X1, Y1, Z1];
+    // https://hyperelliptic.org/EFD/g1p/auto-shortw-jacobian.html#addition-add-2007-bl (11M+5S)
+    const Z1Z1 = jMod(Z1 * Z1);
+    const Z2Z2 = jMod(Z2 * Z2);
+    const U1 = jMod(X1 * Z2Z2);
+    const U2 = jMod(X2 * Z1Z1);
+    const S1 = jMod(jMod(Y1 * Z2) * Z2Z2);
+    const S2 = jMod(jMod(Y2 * Z1) * Z1Z1);
+    const H = jMod(U2 - U1);
+    const r = jMod(S2 - S1) << _1n;
+    if (H === _0n) return r === _0n ? jDbl(X1, Y1, Z1) : [_0n, _1n, _0n];
+    const I = jMod((H << _1n) * (H << _1n));
+    const J = jMod(H * I);
+    const V = jMod(U1 * I);
+    const X3 = jMod(r * r - J - (V << _1n));
+    const Y3 = jMod(r * (V - X3) - (jMod(S1 * J) << _1n));
+    const z1z2 = Z1 + Z2;
+    const Z3 = jMod(jMod(z1z2 * z1z2 - Z1Z1 - Z2Z2) * H);
+    return [X3, Y3, Z3];
+  }
+
+  function jOddMultiplesAffine(
+    px: bigint,
+    py: bigint,
+    count: number
+  ): { x: bigint[]; y: bigint[] } | undefined {
+    const [dX, dY, dZ] = jDbl(px, py, _1n);
+    if (dZ === _0n) return undefined;
+    const Xs: bigint[] = new Array(count);
+    const Ys: bigint[] = new Array(count);
+    const Zs: bigint[] = new Array(count);
+    Xs[0] = px;
+    Ys[0] = py;
+    Zs[0] = _1n;
+    for (let i = 1; i < count; i++) {
+      const [nx, ny, nz] = jAdd(Xs[i - 1], Ys[i - 1], Zs[i - 1], dX, dY, dZ);
+      if (nz === _0n) return undefined;
+      Xs[i] = nx;
+      Ys[i] = ny;
+      Zs[i] = nz;
+    }
+    const invZ = FpInvertBatch(FpB, Zs, true);
+    const ax: bigint[] = new Array(count);
+    const ay: bigint[] = new Array(count);
+    for (let i = 0; i < count; i++) {
+      const iz = invZ[i];
+      const iz2 = FpB.sqr(iz);
+      ax[i] = FpB.mul(Xs[i], iz2);
+      ay[i] = FpB.mul(Ys[i], FpB.mul(iz2, iz));
+    }
+    return { x: ax, y: ay };
+  }
+
+  let gOddAffine: { x: bigint[]; y: bigint[]; psiX?: bigint[] } | undefined;
+  function getGOddAffine() {
+    if (!gOddAffine) {
+      const base = jOddMultiplesAffine(CURVE.Gx as unknown as bigint, CURVE.Gy as unknown as bigint, 16);
+      if (base) {
+        gOddAffine = endo
+          ? { x: base.x, y: base.y, psiX: base.x.map((x) => FpB.mul(x, endo.beta)) }
+          : base;
+      }
+    }
+    return gOddAffine;
+  }
+
+  // Convert Jacobian (X/Z^2, Y/Z^3) -> homogeneous projective (X*Z, Y, Z^3) with 3 muls, 0 inv.
+  function jToProjective(X: bigint, Y: bigint, Z: bigint): Point {
+    if (Z === _0n) return Point.ZERO;
+    const Z2 = FpB.sqr(Z);
+    return new Point(FpB.mul(X, Z) as unknown as T, Y as unknown as T, FpB.mul(Z2, Z) as unknown as T);
+  }
+
+  function jToAffinePoint(X: bigint, Y: bigint, Z: bigint): Point {
+    if (Z === _0n) return Point.ZERO;
+    const iz = FpB.inv(Z);
+    const iz2 = FpB.sqr(iz);
+    return new Point(
+      FpB.mul(X, iz2) as unknown as T,
+      FpB.mul(Y, FpB.mul(iz2, iz)) as unknown as T,
+      Fp.ONE
+    );
+  }
+
+  function jMulAddUnsafe(pairs: [Point, bigint][]): Point | undefined {
+    const tablesX: bigint[][] = [];
+    const tablesY: bigint[][] = [];
+    const digits: number[][] = [];
+    for (const [p, k] of pairs) {
+      if (k === _0n || p.is0()) continue;
+      const isBase = p === Point.BASE;
+      const W = isBase ? 6 : endo ? 4 : 5;
+      let tabX: bigint[];
+      let tabY: bigint[];
+      let psiX: bigint[] | undefined;
+      if (isBase) {
+        const g = getGOddAffine();
+        if (!g) return undefined;
+        tabX = g.x;
+        tabY = g.y;
+        psiX = g.psiX;
+      } else {
+        const aff = p.toAffine() as unknown as AffinePoint<bigint>;
+        const tab = jOddMultiplesAffine(aff.x, aff.y, 1 << (W - 2));
+        if (!tab) return undefined;
+        tabX = tab.x;
+        tabY = tab.y;
+        if (endo) psiX = tab.x.map((x) => FpB.mul(x, endo.beta));
+      }
+      if (endo && psiX) {
+        const { k1neg, k1, k2neg, k2 } = splitEndoScalarN(k);
+        if (k1 !== _0n) {
+          const d1 = wWnafDigits(k1, W);
+          if (k1neg) for (let i = 0; i < d1.length; i++) d1[i] = -d1[i];
+          tablesX.push(tabX);
+          tablesY.push(tabY);
+          digits.push(d1);
+        }
+        if (k2 !== _0n) {
+          const d2 = wWnafDigits(k2, W);
+          if (k2neg) for (let i = 0; i < d2.length; i++) d2[i] = -d2[i];
+          tablesX.push(psiX);
+          tablesY.push(tabY);
+          digits.push(d2);
+        }
+      } else {
+        tablesX.push(tabX);
+        tablesY.push(tabY);
+        digits.push(wWnafDigits(k, W));
+      }
+    }
+    if (digits.length === 0) return Point.ZERO;
+    let max = 0;
+    for (const d of digits) if (d.length > max) max = d.length;
+    let X = _0n, Y = _1n, Z = _0n;
+    for (let bit = max - 1; bit >= 0; bit--) {
+      if (Z !== _0n) [X, Y, Z] = jDbl(X, Y, Z);
+      for (let i = 0; i < digits.length; i++) {
+        const w = digits[i][bit];
+        if (w) {
+          const idx = (Math.abs(w) - 1) >> 1;
+          const tx = tablesX[i][idx];
+          const ty = tablesY[i][idx];
+          const fy = w < 0 ? (ty === _0n ? _0n : P_MOD - ty) : ty;
+          [X, Y, Z] = jMadd(X, Y, Z, tx, fy);
+        }
+      }
+    }
+    return jToProjective(X, Y, Z);
+  }
+
+  // Constant-time odd-only signed fixed-window (W = 5) Jacobian multiply for un-precomputed
+  // prime-order points (ECDH getSharedSecret). Every digit is odd in {+-1, +-3, ..., +-31} so zero
+  // digits never occur, table build is only 16 batch-normalized odd multiples, and every step uses
+  // Jacobian dbl (7-8 ops) + madd (11 ops).
+  function jMulCT(point: Point, scalar: bigint): Point | undefined {
+    const aff = point.toAffine() as unknown as AffinePoint<bigint>;
+    const tab = jOddMultiplesAffine(aff.x, aff.y, 16);
+    if (!tab) return undefined;
+    const { x: tx, y: ty } = tab;
+    let n = scalar;
+    let totalBits = Fn.BITS + 1;
+    if (ctBlindRng !== undefined) {
+      const blind = ctBlindRng(16);
+      if (!isBytes(blind) || blind.length !== 16)
+        throw new Error('randomBytes returned invalid byte array');
+      blind[0] = (blind[0] & 0x3f) | 0x80;
+      n = scalar + bytesToNumberBE(blind) * CURVE_ORDER;
+      totalBits = Fn.BITS + 129;
+    }
+    // Force n odd unconditionally (CURVE_ORDER is odd; for h=1 curves, n*P === (n+ORDER)*P).
+    const nAlt = n + CURVE_ORDER;
+    n = (n & _1n) === _0n ? nAlt : n;
+    const W = 5;
+    const half = 16;
+    const maxDigit = 31;
+    const mask = BigInt(maxDigit);
+    const windows = Math.ceil(totalBits / W);
+    const b = (n + ((_1n << BigInt(W * windows)) - _1n)) >> _1n;
+
+    // Top window initializes the accumulator directly (guaranteed nonzero odd multiple).
+    let w = windows - 1;
+    let d = (Number((b >> BigInt(w * W)) & mask) << 1) - maxDigit;
+    let neg = d < 0;
+    let idx = ((neg ? -d : d) - 1) >> 1;
+    let sx = tx[0];
+    let sy = ty[0];
+    for (let i = 1; i < half; i++) {
+      if (i === idx) {
+        sx = tx[i];
+        sy = ty[i];
+      }
+    }
+    let negY = sy === _0n ? _0n : P_MOD - sy;
+    let X = sx;
+    let Y = neg ? negY : sy;
+    let Z = _1n;
+
+    for (w = windows - 2; w >= 0; w--) {
+      [X, Y, Z] = jDbl(X, Y, Z);
+      [X, Y, Z] = jDbl(X, Y, Z);
+      [X, Y, Z] = jDbl(X, Y, Z);
+      [X, Y, Z] = jDbl(X, Y, Z);
+      [X, Y, Z] = jDbl(X, Y, Z);
+      d = (Number((b >> BigInt(w * W)) & mask) << 1) - maxDigit;
+      neg = d < 0;
+      idx = ((neg ? -d : d) - 1) >> 1;
+      sx = tx[0];
+      sy = ty[0];
+      for (let i = 1; i < half; i++) {
+        if (i === idx) {
+          sx = tx[i];
+          sy = ty[i];
+        }
+      }
+      negY = sy === _0n ? _0n : P_MOD - sy;
+      [X, Y, Z] = jMadd(X, Y, Z, sx, neg ? negY : sy);
+    }
+    return jToAffinePoint(X, Y, Z);
+  }
   function weierstrassEquation(x: T): T {
     const x2 = Fp.sqr(x);
     const x3 = Fp.mul(x2, x);
@@ -1075,6 +1396,17 @@ export function weierstrass<T>(
       // In key/signature-style callers, those values usually mean broken hash/scalar plumbing,
       // and failing closed is safer than silently producing the identity point.
       if (!Fn.isValidNot0(scalar)) throw new RangeError('invalid scalar: out of range'); // 0 is invalid
+      if (
+        useJacobian &&
+        cofactor === _1n &&
+        Fn.BITS >= 64 &&
+        (CURVE_ORDER & _1n) === _1n &&
+        !wnaf.hasWindowSize(this) &&
+        !this.is0()
+      ) {
+        const fast = jMulCT(this, scalar);
+        if (fast !== undefined) return fast;
+      }
       const { p, f } = wnaf.mulSecret(this, scalar, cofactor, normalize);
       return normalize([p, f])[0];
     }
@@ -1094,6 +1426,10 @@ export function weierstrass<T>(
       if (sc === _0n || p.is0()) return Point.ZERO;
       if (sc === _1n) return p;
       if (wnaf.hasWindowSize(this)) return wnaf.mulUnsafe(p, sc, normalize); // precomputes
+      if (useJacobian) {
+        const fast = jMulAddUnsafe([[p, sc]]);
+        if (fast !== undefined) return fast;
+      }
       const points: Point[] = [];
       const scalars: bigint[] = [];
       pushWnafPair(points, scalars, p, sc);
@@ -1109,6 +1445,14 @@ export function weierstrass<T>(
      */
     mulAddUnsafe(a: bigint, other: Point, b: bigint): Point {
       aprjpoint(other);
+      if (useJacobian) {
+        if (!Fn.isValid(a) || !Fn.isValid(b)) throw new RangeError('invalid scalar: out of range');
+        const fast = jMulAddUnsafe([
+          [this as Point, a],
+          [other, b],
+        ]);
+        if (fast !== undefined) return fast;
+      }
       const points: Point[] = [];
       const scalars: bigint[] = [];
       pushWnafPair(points, scalars, this as Point, a);
@@ -1813,6 +2157,14 @@ export function ecdsa(
       const u2 = Fn.create(r * is); // u2 = rs^-1 mod n
       const R = Point.BASE.mulAddUnsafe(u1, P, u2); // u1⋅G + u2⋅P, joint Strauss–Shamir
       if (R.is0()) return false;
+      // For standard non-recovered ECDSA where at most one overflow lift (r + n < p) can exist,
+      // check X === r*Z (or (r+n)*Z) directly in projective coordinates without inverting Z.
+      if (format !== 'recovered' && !hasLargeRecoveryLifts) {
+        const { X, Z } = R;
+        if (Fp.eql(X, Fp.mul(r, Z))) return true;
+        const rn = r + CURVE_ORDER;
+        return rn < Fp.ORDER && Fp.eql(X, Fp.mul(rn, Z));
+      }
       const q = R.toAffine();
       const v = Fn.create(q.x); // v = R.x mod n
       if (v !== r) return false;

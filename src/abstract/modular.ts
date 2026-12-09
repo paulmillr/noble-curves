@@ -894,7 +894,7 @@ const P_ED448 = /* @__PURE__ */ BigInt(
 function createFieldMod(ORDER: bigint): (a: bigint) => bigint {
   if (ORDER === P_P521) {
     const _521n = BigInt(521);
-    const max = _1n << BigInt(1042);
+    const max = _1n << BigInt(1046);
     const fold = (x: bigint): bigint => {
       let r = (x & P_P521) + (x >> _521n);
       r = (r & P_P521) + (r >> _521n);
