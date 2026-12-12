@@ -239,6 +239,18 @@ describe('bls12-381 Fields', () => {
       );
       throws(() => Fp.sqrt(Fp.create(72057594037927816n)));
     });
+    it('sqrt addition chain matches generic (p+1)/4 pow', () => {
+      const P1div4 = (Fp.ORDER + 1n) / 4n;
+      fc.assert(
+        fc.property(FC_BIGINT, (num) => {
+          const root = Fp.pow(num, P1div4);
+          if (Fp.eql(Fp.sqr(root), num)) eql(Fp.sqrt(num), root);
+          else throws(() => Fp.sqrt(num));
+        })
+      );
+      for (const num of [Fp.ZERO, Fp.ONE, 4n]) eql(Fp.sqrt(num), Fp.pow(num, P1div4));
+      throws(() => Fp.sqrt(Fp.neg(Fp.ONE)));
+    });
   });
 
   // Fp2

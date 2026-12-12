@@ -283,6 +283,12 @@ export type Tower12Opts = {
   /** Quadratic-extension non-residue used by the sextic tower. */
   FP2_NONRESIDUE: BigintTuple;
   /**
+   * Optional custom prime-field square-root helper.
+   * @param num - Prime-field element.
+   * @returns One square root.
+   */
+  Fpsqrt?: (num: bigint) => bigint;
+  /**
    * Optional custom quadratic square-root helper.
    * @param num - Quadratic-extension element.
    * @returns One square root.
@@ -1148,7 +1154,7 @@ export function tower12(opts: Tower12Opts): {
       Fp2mulByB: 'function',
       Fp12finalExponentiate: 'function',
     },
-    { NONRESIDUE: 'bigint' }
+    { NONRESIDUE: 'bigint', Fpsqrt: 'function' }
   );
   anumber(opts.X_LEN, 'X_LEN');
   if (opts.X_LEN < 1) throw new RangeError('invalid X_LEN');
@@ -1157,7 +1163,7 @@ export function tower12(opts: Tower12Opts): {
     throw new Error('invalid FP2_NONRESIDUE');
   if (typeof nonresidue[0] !== 'bigint' || typeof nonresidue[1] !== 'bigint')
     throw new Error('invalid FP2_NONRESIDUE');
-  const Fp = mod.Field(opts.ORDER);
+  const Fp = mod.Field(opts.ORDER, opts.Fpsqrt ? { sqrt: opts.Fpsqrt } : {});
   const Fp2 = new _Field2(Fp, opts);
   const Fp6 = new _Field6(Fp2);
   const Fp12 = new _Field12(Fp6, opts);

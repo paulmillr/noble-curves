@@ -155,6 +155,51 @@ export const bls12_381_Fr: IField<bigint> = Field(bls12_381_CURVE_G1.n, {
   modFromBytes: true,
 });
 
+/**
+ * √n = n^((p+1)/4) for p = 3 mod 4, via a fixed addition chain: 375 squarings + 62 multiplications,
+ * vs 481 field ops for the generic 4-bit windowed pow().
+ * Chain: https://github.com/verifyhash/bls12-381-addition-chains (doi:10.5281/zenodo.25039706)
+ */
+function sqrtFp(n: bigint): bigint {
+  const P = bls12_381_CURVE_G1.p;
+  const sqrN = (x: bigint, k: number) => {
+    for (let i = 0; i < k; i++) x = (x * x) % P;
+    return x;
+  };
+  const x3 = (sqrN(n, 1) * n) % P;
+  const x6 = sqrN(x3, 1);
+  const x7 = (x6 * n) % P;
+  const x21 = (sqrN(x7, 1) * x7) % P;
+  const x42 = sqrN(x21, 1);
+  const x43 = (x42 * n) % P;
+  const x85 = (x43 * x42) % P;
+  const x170 = sqrN(x85, 1);
+  const x173 = (x170 * x3) % P;
+  const x255 = (x170 * x85) % P;
+  const x261 = (x255 * x6) % P;
+  const x783 = (sqrN(x261, 1) * x261) % P;
+  const x825 = (x783 * x42) % P;
+  const x1566 = sqrN(x783, 1);
+  const x1827 = (x1566 * x261) % P;
+  const x3153 = (sqrN(x1566, 1) * x21) % P;
+  const x3323 = (x3153 * x170) % P;
+  // [squarings, multiplier] pairs
+  // prettier-ignore
+  const steps: [number, bigint][] = [
+    [5, x173], [6, x261], [5, x85], [14, x1827], [6, x825], [9, x3153], [7, x3153],
+    [4, x21], [9, x255], [6, x1827], [9, x3153], [3, x3153], [16, x3153], [4, x3153],
+    [3, x3153], [8, x173], [10, x1827], [7, x85], [5, x261], [7, x85], [6, x783],
+    [8, x7], [6, x3153], [10, x3323], [4, x783], [11, x825], [9, x261], [5, x261],
+    [10, x261], [6, x173], [11, x783], [11, x783], [8, x783], [6, x21], [9, x255],
+    [8, x255], [6, x43], [8, x21], [10, x255], [3, x7], [8, x255], [4, x7], [10, x255],
+    [9, x255], [8, x255], [8, x255], [8, x255], [7, x85], [7, x43],
+  ];
+  let root = x3323;
+  for (const [k, x] of steps) root = (sqrN(root, k) * x) % P;
+  if (!Fp.eql(Fp.sqr(root), n)) throw new Error('Cannot find square root');
+  return root;
+}
+
 type Fp12Compressed = { g2: Fp2; g3: Fp2; g4: Fp2; g5: Fp2 };
 
 // Karabina's G2345 compression for the cyclotomic subgroup. Noble stores Fp12 as
@@ -247,6 +292,7 @@ const { Fp, Fp2, Fp6, Fp12 } = tower12({
   // Public `Fp2.NONRESIDUE` below is the sextic-tower value `(1, 1) = u + 1`;
   // the quadratic non-residue for the base Fp2 construction is still `-1`.
   FP2_NONRESIDUE: [_1n, _1n],
+  Fpsqrt: sqrtFp,
   Fp2mulByB: ({ c0, c1 }: Fp2) => {
     const t0 = Fp.mul(c0, _4n);
     const t1 = Fp.mul(c1, _4n);

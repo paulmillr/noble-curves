@@ -89,6 +89,44 @@ const bn254_G1_CURVE: WeierstrassOpts<bigint> = {
   Gy: BigInt(2),
 };
 
+/**
+ * √n = n^((p+1)/4) for p = 3 mod 4, via a fixed addition chain: 250 squarings + 41 multiplications,
+ * vs 318 field ops for the generic 4-bit windowed pow().
+ * Chain: https://github.com/verifyhash/bn254-addition-chains (doi:10.5281/zenodo.25039920)
+ */
+function sqrtFp(n: bigint): bigint {
+  const P = bn254_G1_CURVE.p;
+  const sqrN = (x: bigint, k: number) => {
+    for (let i = 0; i < k; i++) x = (x * x) % P;
+    return x;
+  };
+  const x2 = sqrN(n, 1);
+  const x3 = (x2 * n) % P;
+  const x4 = sqrN(x2, 1);
+  const x7 = (x4 * x3) % P;
+  const x9 = (x7 * x2) % P;
+  const x36 = sqrN(x9, 2);
+  const x45 = (x36 * x9) % P;
+  const x2881 = (sqrN(x45, 6) * n) % P;
+  const x2917 = (x2881 * x36) % P;
+  const x2921 = (x2917 * x4) % P;
+  const x2925 = (x2921 * x4) % P;
+  const x2957 = (x2921 * x36) % P;
+  // [squarings, multiplier] pairs
+  // prettier-ignore
+  const steps: [number, bigint][] = [
+    [4, x2881], [5, x7], [5, x7], [13, x9], [1, x2925], [9, x2957], [11, x9], [10, x3],
+    [1, x2917], [9, x2881], [15, x2925], [8, x3], [10, x9], [2, x7], [7, x3], [10, x2917],
+    [3, x7], [13, x45], [6, x2921], [9, x45], [12, x45], [4, x2921], [6, x9], [8, x2921],
+    [6, x45], [8, x2881], [5, x3], [17, x2921], [10, x2957], [3, x2917], [4, x45], [5, x9],
+  ];
+  let root = x2917;
+  for (const [k, x] of steps) root = (sqrN(root, k) * x) % P;
+  root = sqrN(root, 1);
+  if (!Fp.eql(Fp.sqr(root), n)) throw new Error('Cannot find square root');
+  return root;
+}
+
 // r == n
 // Finite field over r. It's for convenience and is not used in the code below,
 // and its canonical `fromBytes()` decoder is stricter than the EIP-196 MUL
@@ -144,6 +182,7 @@ const tower = /* @__PURE__ */ (() => {
     // Public `Fp2.NONRESIDUE` below is the sextic-tower seed `(9, 1)`, not the
     // quadratic relation `i^2 + 1 = 0` from the EIP text.
     FP2_NONRESIDUE: [BigInt(9), _1n],
+    Fpsqrt: sqrtFp,
     Fp2mulByB: (num: Fp2) => Fp2.mul(num, Fp2B),
     Fp12finalExponentiate: (num: Fp12) => {
       const powMinusX = (num: Fp12) => Fp12.conjugate(bn254CyclotomicExpX(num));
