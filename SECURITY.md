@@ -18,3 +18,5 @@ PGP key from [pgp proof](https://paulmillr.com/pgp_proof.txt) (current is [69707
 Ensure the pgp proof page has maintainer's site/github specified.
 
 You will get an update as soon as the email is read; a "Security vulnerability" phrase in email's title would help.
+
+Focus reports **on high-severity or critical-severity issues**!

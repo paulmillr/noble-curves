@@ -608,13 +608,15 @@ If you see anything unusual: investigate and report.
 
 ### Constant-timeness
 
-We're targetting algorithmic constant time. _JIT-compiler_ and _Garbage Collector_ make "constant time"
-extremely hard to achieve [timing attack](https://en.wikipedia.org/wiki/Timing_attack) resistance
-in a scripting language. Which means _any other JS library can't have
-constant-timeness_. Even statically typed Rust, a language without GC,
-[makes it harder to achieve constant-time](https://www.chosenplaintext.ca/open-source/rust-timing-shield/security)
-for some cases. If your goal is absolute security, don't use any JS lib — including bindings to native ones.
-Use low-level libraries & languages.
+We're targeting algorithmic constant time. In JavaScript, the JIT compiler
+(and, to a lesser degree, the garbage collector) make it impossible to *guarantee*
+[timing attack](https://en.wikipedia.org/wiki/Timing_attack) resistance:
+the engine may introduce secret-dependent branches or representation changes
+regardless of how the source is written. This applies to every pure-JS
+implementation, including this one. Even compiled languages without GC, such as Rust,
+[can have constant-time code undone by the optimizer](https://www.chosenplaintext.ca/open-source/rust-timing-shield/security).
+If you need strong side-channel guarantees, use audited native implementations
+and keep in mind that JS cannot reliably zeroize secrets in memory.
 
 Within those limits, secret-scalar multiplication provides specific, measurable properties:
 
@@ -643,42 +645,19 @@ even with 100,000 timing samples.
 ### Memory dumping
 
 Use low-level languages instead of JS / WASM if your goal is absolute security.
-
-The library mostly uses Uint8Arrays and bigints.
-
-- Uint8Arrays have `.fill(0)` which instructs to fill content with zeroes
-  but there are no guarantees in JS
-- bigints are immutable and don't have a method to zeroize their content:
-  a user needs to wait until the next garbage collection cycle
-- hex strings are also immutable: there is no way to zeroize them
-- `await fn()` will write all internal variables to memory. With
-  async functions there are no guarantees when the code
-  chunk would be executed. Which means attacker can have
-  plenty of time to read data from memory.
-
-This means some secrets could stay in memory longer than anticipated.
-However, if an attacker can read application memory, it's doomed anyway:
-there is no way to guarantee anything about zeroizing sensitive data without
-complex tests-suite which will dump process memory and verify that there is
-no sensitive data left. For JS it means testing all browsers (including mobile).
-And, of course, it will be useless without using the same
-test-suite in the actual application that consumes the library.
+Bigints and hex strings are immutable and can't be zeroized. `Uint8Array.fill(0)` isn't
+guaranteed to erase anything, and `await` keeps local variables in memory for an unknown
+time. So secrets may stay in memory longer than expected. But an attacker who can read
+process memory has already won, and proving that secrets are erased would take
+memory-dump tests in every runtime.
 
 ### Supply chain security
 
-- **Commits** are signed with PGP keys to prevent forgery. Be sure to verify the commit signatures
-- **Releases** are made transparently through token-less GitHub CI and Trusted Publishing. Be sure to verify the [provenance logs](https://docs.npmjs.com/generating-provenance-statements) for authenticity.
+- **Commits** are signed with PGP keys to prevent forgery.
+- **Releases** are made transparently through token-less GitHub CI and Trusted Publishing.
 - **Rare releasing** is practiced to minimize the need for re-audits by end-users.
 - **Dependencies** are minimized and strictly pinned to reduce supply-chain risk.
-  - We use as few dependencies as possible.
-  - Version ranges are locked, and changes are checked with npm-diff.
 - **Dev dependencies** are excluded from end-user installs; they’re only used for development and build steps.
-
-For this package, there is 1 dependency; and a few dev dependencies:
-
-- [noble-hashes](https://github.com/paulmillr/noble-hashes) provides cryptographic hashing functionality
-- jsbt is used for benchmarking / testing / build tooling and developed by the same author
-- prettier, fast-check and typescript are used for code quality / test generation / ts compilation
 
 ### Randomness
 
@@ -687,16 +666,6 @@ We rely on the built-in
 which is considered a cryptographically secure PRNG.
 
 Browsers have had weaknesses in the past - and could again - but implementing a userspace CSPRNG is even worse, as there’s no reliable userspace source of high-quality entropy.
-
-### Quantum computers
-
-Cryptographically relevant quantum computer, if built, will allow to
-break elliptic curve cryptography (both ECDSA / EdDSA & ECDH) using Shor's algorithm.
-
-Consider switching to newer / hybrid algorithms, such as SPHINCS+. They are available in
-[noble-post-quantum](https://github.com/paulmillr/noble-post-quantum).
-
-NIST prohibits classical cryptography (RSA, DSA, ECDSA, ECDH) [after 2035](https://nvlpubs.nist.gov/nistpubs/ir/2024/NIST.IR.8547.ipd.pdf). Australian ASD prohibits it [after 2030](https://www.cyber.gov.au/resources-business-and-government/essential-cyber-security/ism/cyber-security-guidelines/guidelines-cryptography).
 
 ## Speed
 
