@@ -35,12 +35,6 @@ They have smaller attack surface, but less features.
 
 > `npm install @noble/curves`
 
-> `deno add jsr:@noble/curves`
-
-We support all major platforms and runtimes.
-For React Native, you may need a [polyfill for getRandomValues](https://github.com/LinusU/react-native-get-random-values).
-A standalone file [noble-curves.js](https://github.com/paulmillr/noble-curves/releases) is also available.
-
 ```js
 // import * from '@noble/curves'; // Error: use sub-imports, to ensure small app size
 import { secp256k1 } from '@noble/curves/secp256k1.js';
@@ -58,8 +52,7 @@ const isValid = secp256k1.verify(sig, msg, publicKey);
 - [OPRFs](#oprfs) | [FROST threshold signatures](#frost-threshold-signatures)
 - [poseidon: Poseidon hash](#poseidon-poseidon-hash) | [fft: Fast Fourier Transform](#fft-fast-fourier-transform) | [utils](#utils-byte-shuffling-conversion)
 - Internals: [Point math](#elliptic-curve-point-math) | [modular](#modular-modular-arithmetics--finite-fields) | [custom curves](#weierstrass-custom-weierstrass-curve--ecdsa)
-- [Specs](#specs)
-- [Security](#security) | [Speed](#speed) | [Upgrading](#upgrading) | [Contributing & testing](#contributing--testing) | [License](#license)
+- [Security](#security) | [Speed](#speed) | [License](#license)
 
 ### ECDSA, EdDSA, Schnorr signatures
 
@@ -599,12 +592,7 @@ The library has been audited:
     top-level modules `_shortw_utils` and `secp256k1`
   - The audit has been funded by [Ryan Shea](https://www.shea.io)
 
-We've started regular AI-assisted self-audits in Apr 2026.
-
-It is tested against property-based, cross-library and Wycheproof vectors,
-and is being fuzzed in github ci.
-
-If you see anything unusual: investigate and report.
+Since 2.5.0, it's being scanned by [Anthropic OSS Scanner](https://github.com/anthropics/oss-scanner).
 
 ### Constant-timeness
 
@@ -667,6 +655,58 @@ which is considered a cryptographically secure PRNG.
 
 Browsers have had weaknesses in the past - and could again - but implementing a userspace CSPRNG is even worse, as there’s no reliable userspace source of high-quality entropy.
 
+### Testing
+
+`npm install && npm run build && npm test` builds the code and runs the main suite.
+
+- **Reference vectors:** NIST ACVP (ECDSA KeyGen/KeyVer/SigGen/SigVer 1.0 and FIPS 186-5
+  on P-192...P-521; EdDSA KeyGen/KeyVer/SigGen/SigVer for Ed25519/Ed448), RFC 6979,
+  RFC 7748 (X25519/X448), RFC 8032 (Ed25519/ctx/ph, Ed448/ph), RFC 9380 hash-to-curve,
+  RFC 9496 ristretto255/decaf448, RFC 9497 OPRF/VOPRF/POPRF, RFC 9591 FROST (incl. ZF FROST
+  DKG, repair-share and secp256k1-tr vectors), BIP340, ZIP215, EIP-2537, Ethereum bn254
+  precompile dumps, ed25519.cr.yp.to `sign.input`, ed25519 edge cases from eprint 2020/1244
+- **Wycheproof:** ECDH and ECDSA for secp224r1/256r1/384r1/521r1, secp256k1 (incl. bitcoin)
+  and brainpool P256r1/P384r1/P512r1 with SHA2/SHA3/SHAKE; ed25519, ed448, x25519, x448;
+  `ec_prime_order_curves` parameters are used to build curves from scratch
+- **Daily coverage-guided fuzzing:** every day,
+  [noblefuzz](https://github.com/paulmillr/cryptofuzz/)
+  fuzzes the latest commit for ~2 hours. It is guided by branch coverage plus algorithm,
+  operation-combination and parameter-set features, mutates encoded keys, points and
+  signatures, and checks results against Node/OpenSSL, tiny-secp256k1, mcl-wasm and
+  ffjavascript/wasmcurves. The corpus persists between runs; failures are saved as
+  replayable reproducers. The fuzzer is itself mutation-tested: it caught 38/38
+  deliberately injected defect classes in noble-curves
+- **Cross-checks:** ECDH, ECDSA (IEEE-P1363 and mutated DER) and EdDSA against `node:crypto`;
+  `webcrypto` wrappers against pure-JS curves (raw / pkcs8 / spki / jwk); pairings and points
+  against arkworks, zcash `bn`, parity `bn`, zkcrypto and go pairing vectors; Poseidon against
+  snarkVM (Aleo) and arkworks Grain constants and outputs
+- **Property-based tests:** seeded random inputs for group laws, MSM, serialization
+  round-trips, sign/verify/recover, BLS aggregation and batch verify, FROST sign & DKG
+  (nonce reuse, share/signature tampering, roster substitution, interop with plain
+  `schnorr` / `ed25519` / `ed448` verify), OPRF proof tampering
+- **Exhaustive checks:** every scalar-mult kernel (wNAF W=1..8, comb, blinded, Pippenger,
+  interleaved MSM, `mulAddUnsafe`) is checked on every scalar of a toy curve against a naive
+  table; field sqrt/legendre brute-forced on small primes; GLV endomorphism parameters
+  recomputed from scratch
+- **Misuse & hardening:** prototype pollution and inherited options ignored, frozen public
+  bundles, typed-array subclass spoofing, Buffer snapshotting before hashing, non-canonical
+  encodings, low-order / identity / small-subgroup points, broken or rogue RNG, `verify`
+  returns false on undecodable input
+- **Algebraic invariants:** pairing bilinearity, Frobenius map,
+  `clearCofactor() == multiply(hEff)`, `n*G == O`, `multiply == multiplyUnsafe`,
+  X25519/X448 commutativity, Edwards <-> Montgomery conversion, Poseidon sponge chunk invariance
+- **Constant-time:** Montgomery `cswap` ladder matches the RFC 7748 reference; SWU
+  hash-to-curve avoids variable-time field inversion
+- **Regression tests:** secp256k1 regressions, secp224k1 sqrt bug, non-prime sqrt (gh-168),
+  vartime oversized-scalar DoS cap (`ORDER^4`)
+
+Additional suites (`slow` also runs daily in CI):
+
+- `npm run test:slow` - RFC 7748 million-iteration vectors, scalar-mult differential and
+  point-decoder mutation soaks across all curves, large MSM boundaries, 2048-item BLS batch verify
+- `npm run benchmark:ct` - dudect-style Welch t-test timing harness across adversarial scalar classes
+- `npm run test:bun` / `npm run test:deno` - main suite on Bun and Deno
+
 ## Speed
 
 ```sh
@@ -721,99 +761,6 @@ ed448                      705 ops/sec · 1.42 ms/op · -3x
 p384                       463 ops/sec · 2.16 ms/op · -4.5x
 p521                       258 ops/sec · 3.88 ms/op · -8.1x
 ```
-
-## Upgrading
-
-Supported node.js versions:
-
-- v2 (2025-08): v20.19+ (ESM-only)
-- v1 (2023-04): v14.21+ (ESM & CJS)
-
-### v1 to v2
-
-v2 massively simplifies internals, improves security, reduces bundle size and lays path for the future.
-We tried to keep v2 as much backwards-compatible as possible.
-
-**Upgrade path:** upgrade to curves v1.9.x first. Fix the deprecation warnings, then switch to v2.
-
-Modules:
-
-- The package is now ESM-only. ESM can finally be loaded from common.js on node v20.19+
-- `.js` extension is now required: `@noble/curves/ed25519` => `@noble/curves/ed25519.js`.
-  This enables native browser usage, without transpilers
-- `p256`, `p384`, `p521` were moved into `nist`; `jubjub` was moved into `misc`
-- `pasta` and `bn254_weierstrass` (NOT pairing-based bn254) curves were removed
-
-New features:
-
-- webcrypto: friendly noble-like wrapper over built-in WebCrypto
-- oprf: RFC 9497 OPRFs (oblivious pseudorandom functions)
-  for p256, p384, p521, ristretto255 and decaf448
-- weierstrass, edwards: new `isValidSecretKey`, `isValidPublicKey` methods
-- misc: Brainpool curves brainpoolP256r1, brainpoolP384r1, brainpoolP512r1
-- Massively improved, more descriptive error messages
-
-Breaking changes:
-
-- Most methods now only accept Uint8Array; string hex inputs are prohibited.
-  This simplifies reasoning, improves security and reduces malleability.
-  `Point.fromHex` is now string-only: use `Point.fromBytes` for Uint8Array
-- ECDSA (secp256k1, p256, p384...) sign & verify:
-    - **Prehashed messages**: methods now expect the unhashed message
-      instead of messageHash. Old behavior: `{prehash: false}`
-    - **lowS signatures** by default. secp256k1 is unaffected: it has used
-      lowS since the beginning. Old behavior: `{lowS: false}`
-    - **Uint8Array signatures** (format: 'compact') by default
-    - verify: **der format must be explicitly specified** in `{format: 'der'}`.
-      This reduces malleability
-    - verify: **Signature instances are prohibited**: call `signature.toBytes()` first
-- BLS signatures (bls12-381, bn254):
-    - getPublicKey, sign, verify, signShortSignature etc were moved into two new namespaces:
-      `longSignatures` (G1 pubkeys, G2 sigs) and `shortSignatures` (G1 sigs, G2 pubkeys)
-    - verifyBatch now expects array of inputs `{message: ..., publicKey: ...}[]`
-- Custom curves:
-    - Curve creation was massively simplified and split into point creation &
-      sig generator creation: `weierstrass() + ecdsa()` / `edwards() + eddsa()`.
-      weierstrass / edwards expect simplified curve params (Fp became p);
-      ecdsa / eddsa expect Point class and hash
-    - pippenger: removed unnecessary Fn argument
-    - Field#fromBytes() now validates elements to be in 0..order-1 range
-
-Renamings (curves v1.9 highlights old names as deprecated):
-
-- Points
-    - ExtendedPoint, ProjectivePoint => Point
-    - Point coordinates px/ex, py/ey, pz/ez, et => X, Y, Z, T
-    - toRawBytes, fromRawBytes => toBytes, fromBytes
-    - Point.normalizeZ, Point.msm => separate methods in `abstract/curve.js` submodule
-    - Point.fromPrivateKey(key) => `Point.BASE.multiply(Point.Fn.fromBytes(key))`
-    - `CURVE` property with all kinds of random stuff => Point.CURVE(),
-      which only provides curve parameters
-    - RistrettoPoint => ristretto255.Point, DecafPoint => decaf448.Point
-- ECDSA Signatures
-    - toCompactRawBytes, toDERRawBytes => toBytes('compact'), toBytes('der')
-    - toCompactHex, toDERHex => toHex('compact'), toHex('der')
-    - fromCompact, fromDER => fromBytes(bytes, format), fromHex(hex, format)
-- utils
-    - randomPrivateKey => randomSecretKey
-    - normPrivateKeyToScalar => Point.Fn.fromBytes
-    - utils.precompute, Point#_setWindowSize => Point#precompute
-    - edwardsToMontgomery, edwardsToMontgomeryPriv => utils.toMontgomery, utils.toMontgomerySecret
-- Curve-specific hash-to-curve methods => `*curve*_hasher`.
-  Example: `secp256k1.hashToCurve` => `secp256k1_hasher.hashToCurve()`
-- Massive type renamings and improvements
-
-Removed features: Point#multiplyAndAddUnsafe, Point#hasEvenY, Field.MASK
-
-## Contributing & testing
-
-`npm install && npm run build && npm test` will build the code and run tests.
-
-There are **additional** suites: slow large-scalar / large-curve tests `npm run test:slow`,
-and the constant-timeness harness `npm run benchmark:ct`.
-
-See [paulmillr.com/noble](https://paulmillr.com/noble/) for useful resources, articles,
-documentation and demos related to the library.
 
 ## License
 
