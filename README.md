@@ -4,12 +4,10 @@ Audited & minimal JS implementation of elliptic curve cryptography.
 
 - 🔒 [**Audited**](#security) by independent security firms
 - 🪶 Minimal: 15KB (gzipped) secp256k1, unused code is excluded from your builds
-- 🏎 Fast: hand-optimized for caveats of JS engines
-- 🔍 Reliable: cross-library / wycheproof tests ensure correctness
+- 🏎 Fast: 2700 signs/s for P-384
+- 🔍 Reliable: massive amount of tests ensure correctness
 - ➰ Weierstrass, Edwards curves; ECDSA, EdDSA, Schnorr, BLS signatures
 - ✍️ ECDH, hash-to-curve, OPRF, FROST, Poseidon hash, FFT
-- 🔖 Non-repudiation (SUF-CMA, SBS) & consensus-friendliness (ZIP215) in ed25519, ed448
-- 🥈 Wrapper with identical API over native WebCrypto
 
 Curves have 5kb sister projects
 [secp256k1](https://github.com/paulmillr/noble-secp256k1) & [ed25519](https://github.com/paulmillr/noble-ed25519).
