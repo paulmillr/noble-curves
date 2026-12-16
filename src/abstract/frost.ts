@@ -672,7 +672,11 @@ export function createFROST<P extends FROSTPoint<P>>(opts: FrostOpts<P>): FROST 
     // byte width, like ed448.
     return Fn.isLE ? bytesToNumberLE(t) : bytesToNumberBE(t);
   };
-  const serializePoint = (p: P) => p.toBytes();
+  const serializePoint = (p: P) => {
+    // RFC 9591 Section 3.1 SerializeElement rejects the identity element.
+    if (p.is0()) throw new RangeError('bad point: ZERO');
+    return p.toBytes();
+  };
   const pointLength = serializePoint(Point.BASE).length;
   const validatePublicPoint = (p: P): P => {
     // RFC 9591 Section 3.1 DeserializeElement rejects off-curve, identity, and non-prime-order
