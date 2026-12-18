@@ -1283,6 +1283,43 @@ describe('FROST (RFC 9591)', () => {
         );
         eql(Object.keys(first), [bobId]);
       });
+      it('DKG round3 rejects identity commitments or verifying shares without destroying state', () => {
+        const signers = { min: 2, max: 2 };
+        const aliceId = frost.Identifier.fromNumber(1);
+        const bobId = frost.Identifier.fromNumber(2);
+        const cases: [bigint, bigint, bigint, bigint][] = [
+          // Group public key cancels to identity: a0 + b0 = 0
+          [5n, 3n, Fn.neg(5n), 7n],
+          // Higher VSS commitment cancels to identity: a1 + b1 = 0
+          [5n, 3n, 7n, Fn.neg(3n)],
+          // Participant 1 verifying share cancels to identity: (a0 + b0) + (a1 + b1) * 1 = 0
+          [10n, 3n, Fn.neg(20n), 7n],
+        ];
+        for (const [a0, a1, b0, b1] of cases) {
+          const alice = frost.DKG.round1(
+            aliceId,
+            signers,
+            Fn.toBytes(a0),
+            BufferRNG([MockScalar(Fn, Fn.toBytes(a1)), MockScalar(Fn, Fn.toBytes(9n))])
+          );
+          const bob = frost.DKG.round1(
+            bobId,
+            signers,
+            Fn.toBytes(b0),
+            BufferRNG([MockScalar(Fn, Fn.toBytes(b1)), MockScalar(Fn, Fn.toBytes(11n))])
+          );
+          frost.DKG.round2(alice.secret, [bob.public]);
+          const bobRound2 = frost.DKG.round2(bob.secret, [alice.public]);
+          throws(() => frost.DKG.round3(alice.secret, [bob.public], [bobRound2[aliceId]]), {
+            name: 'RangeError',
+            message: /bad point: ZERO/,
+          });
+          eql(alice.secret.step, 2);
+          eql(alice.secret.coefficients !== undefined, true);
+          eql(alice.secret.round1Cache !== undefined, true);
+          eql(alice.secret.round2Cache !== undefined, true);
+        }
+      });
       for (let signIndex = 0; signIndex < signCount; signIndex++) {
         it(`sign ${signIndex}`, () => {
           const t = loadSign(signIndex);
