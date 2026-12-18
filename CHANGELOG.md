@@ -1,5 +1,11 @@
 # Changelog for noble-curves
 
+## 2.5.1 (2026-12-18)
+
+- Update noble-hashes to 2.5.1
+- Harden OPRF
+- FROST: reject identity elements in serializePoint (RFC 9591 §3.1)
+
 ## 2.5.0 (2026-12-07)
 
 - P-256, P-384 and P-521: 20-25% speed-up of all operations; use special formulas from 2015/1060
