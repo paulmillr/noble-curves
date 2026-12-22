@@ -1,0 +1,9 @@
+name: Run tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  test-ts:
+    name: jsbt v0.7.3
+    uses: paulmillr/jsbt/.github/workflows/test.yml@ea98cf3c7650b3bddefaffd51576587d4f66aef4

@@ -1,17 +1,11 @@
 name: Publish release
 on:
   release:
-    types: [created]
+    types: [published]
 jobs:
   release-js:
-    name: 'jsbt v0.4.0' # Should match commit below
-    uses: paulmillr/jsbt/.github/workflows/release.yml@3b4712c94bff7a5da5c968f783292061e81b218c
-    with:
-      build-path: test/build
-      # slow-types: false
-    secrets:
-      NPM_PUBLISH_TOKEN: ${{ secrets.NPM_PUBLISH_TOKEN }}
+    name: jsbt v0.7.3
+    uses: paulmillr/jsbt/.github/workflows/release.yml@ea98cf3c7650b3bddefaffd51576587d4f66aef4
     permissions:
-      contents: write
+      contents: read
       id-token: write
-      attestations: write
