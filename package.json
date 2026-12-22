@@ -291,5 +291,8 @@
     "schnorr",
     "fft"
   ],
-  "funding": "https://paulmillr.com/funding/"
+  "funding": "https://paulmillr.com/funding/",
+  "publishConfig": {
+    "tag": "legacy-v1"
+  }
 }

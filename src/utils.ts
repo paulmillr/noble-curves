@@ -9,7 +9,7 @@ import {
   concatBytes as concatBytes_,
   hexToBytes as hexToBytes_,
   isBytes as isBytes_,
-} from '@noble/hashes/utils.js';
+} from '@noble/hashes/utils';
 export {
   abytes,
   anumber,
@@ -20,7 +20,7 @@ export {
   isBytes,
   randomBytes,
   utf8ToBytes,
-} from '@noble/hashes/utils.js';
+} from '@noble/hashes/utils';
 const _0n = /* @__PURE__ */ BigInt(0);
 const _1n = /* @__PURE__ */ BigInt(1);
 export type Hex = Uint8Array | string; // hex strings are accepted for simplicity

@@ -6,8 +6,8 @@
  * @module
  */
 /*! noble-curves - MIT License (c) 2022 Paul Miller (paulmillr.com) */
-import { sha512 } from '@noble/hashes/sha2.js';
-import { abytes, concatBytes, utf8ToBytes } from '@noble/hashes/utils.js';
+import { sha512 } from '@noble/hashes/sha2';
+import { abytes, concatBytes, utf8ToBytes } from '@noble/hashes/utils';
 import { pippenger, type AffinePoint } from './abstract/curve.ts';
 import {
   PrimeEdwardsPoint,
