@@ -206,7 +206,7 @@ export interface CurvePointCons<P extends CurvePoint<any, P>> {
 //   if we want type safety around P, otherwise PC_P<PC> will be any
 
 /** Returns the affine field type for a point instance (`P_F<P> == P.F`). */
-export type P_F<P extends CurvePoint<any, P>> = P extends CurvePoint<infer F, P> ? F : never;
+export type P_F<P extends CurvePoint<any, P>> = P extends CurvePoint<infer F, infer _P> ? F : never;
 /** Returns the affine field type for a point constructor (`PC_F<PC> == PC.P.F`). */
 export type PC_F<PC extends CurvePointCons<CurvePoint<any, any>>> = PC['Fp']['ZERO'];
 /** Returns the point instance type for a point constructor (`PC_P<PC> == PC.P`). */

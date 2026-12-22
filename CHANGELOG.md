@@ -1,5 +1,9 @@
 # Changelog for noble-curves
 
+## 2.5.2 (2026-12-22)
+
+- Fix for compilation under typescript 7.1
+
 ## 2.5.1 (2026-12-18)
 
 - Update noble-hashes to 2.5.1
