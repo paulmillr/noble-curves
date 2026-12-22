@@ -16,8 +16,6 @@ Curves have 4KB sister projects
 [secp256k1](https://github.com/paulmillr/noble-secp256k1) & [ed25519](https://github.com/paulmillr/noble-ed25519).
 They have smaller attack surface, but less features.
 
-Take a glance at [GitHub Discussions](https://github.com/paulmillr/noble-curves/discussions) for questions and support.
-
 ### This library belongs to _noble_ cryptography
 
 > **noble cryptography** — high-security, easily auditable set of contained cryptographic libraries and tools.
