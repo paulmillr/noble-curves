@@ -92,7 +92,7 @@ export interface CurvePointCons<P extends CurvePoint<any, P>> {
 //   if we want type safety around P, otherwise PC_P<PC> will be any
 
 /** Returns Fp type from Point (P_F<P> == P.F) */
-export type P_F<P extends CurvePoint<any, P>> = P extends CurvePoint<infer F, P> ? F : never;
+export type P_F<P extends CurvePoint<any, P>> = P extends CurvePoint<infer F, infer _P> ? F : never;
 /** Returns Fp type from PointCons (PC_F<PC> == PC.P.F) */
 export type PC_F<PC extends CurvePointCons<CurvePoint<any, any>>> = PC['Fp']['ZERO'];
 /** Returns Point type from PointCons (PC_P<PC> == PC.P) */
