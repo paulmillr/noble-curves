@@ -56,6 +56,19 @@ const VECTORS_RFC8032_CTX = [
 ];
 
 describe('RFC8032ctx', () => {
+  should('sign reads the context once', () => {
+    const { message, secretKey, context, signature } = VECTORS_RFC8032_CTX[0];
+    let reads = 0;
+    const options = {
+      get context() {
+        reads++;
+        return hexToBytes(context);
+      },
+    };
+    eql(bytesToHex(ed25519ctx.sign(message, secretKey, options)), signature);
+    eql(reads, 1);
+  });
+
   for (let i = 0; i < VECTORS_RFC8032_CTX.length; i++) {
     const v = VECTORS_RFC8032_CTX[i];
     should(`${i}`, () => {

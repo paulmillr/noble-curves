@@ -528,7 +528,20 @@ function createBlsSig<P, S>(
       const G = PubCurve.Point.BASE;
       try {
         for (const [msg, keys] of messagePubKeyMap) {
-          const groupPublicKey = keys.reduce((acc, msg) => acc.add(msg));
+          // pairingBatch validates single keys. Check grouped keys before adding them.
+          if (keys.length > 1) {
+            for (const key of keys) {
+              if (key.is0()) return false;
+              key.assertValidity();
+            }
+          }
+          const groupPublicKey = keys.reduce((acc, key) => acc.add(key));
+          if (keys.length > 1 && groupPublicKey.is0()) {
+            // Valid keys can cancel. The pairing is neutral, but the message must be valid.
+            if (amsg(msg).is0()) return false;
+            msg.assertValidity();
+            continue;
+          }
           paired.push(pair(groupPublicKey, msg));
         }
         paired.push(pair(G.negate(), sig));

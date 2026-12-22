@@ -326,7 +326,7 @@ function runWycheproof(name, CURVE, group, index) {
     const m = CURVE.CURVE.hash(hexToBytes(test.msg));
     const { sig } = test;
     if (test.result === 'valid' || test.result === 'acceptable') {
-      const verified = CURVE.verify(sig, m, pubR, { lowS: name === 'secp256k1' });
+      const verified = CURVE.verify(sig, m, pubR, { lowS: name === 'secp256k1', format: 'der' });
       if (name === 'secp256k1') {
         // lowS: true for secp256k1
         eql(verified, !CURVE.Signature.fromDER(sig).hasHighS(), `${index}: verify invalid`);
@@ -336,7 +336,7 @@ function runWycheproof(name, CURVE, group, index) {
     } else if (test.result === 'invalid') {
       let failed = false;
       try {
-        failed = !CURVE.verify(sig, m, pubR);
+        failed = !CURVE.verify(sig, m, pubR, { lowS: name === 'secp256k1', format: 'der' });
       } catch (error) {
         failed = true;
       }
@@ -368,7 +368,10 @@ describe('wycheproof ECDSA', () => {
           test.result = 'invalid';
         const m = CURVE.CURVE.hash(hexToBytes(test.msg));
         if (test.result === 'valid' || test.result === 'acceptable') {
-          const verified = CURVE.verify(test.sig, m, pubKey.toBytes(), { lowS: hasLowS });
+          const verified = CURVE.verify(test.sig, m, pubKey.toBytes(), {
+            lowS: hasLowS,
+            format: 'der',
+          });
           if (hasLowS) {
             // lowS: true for secp256k1
             eql(verified, !CURVE.Signature.fromDER(test.sig).hasHighS(), `valid`);
@@ -378,7 +381,7 @@ describe('wycheproof ECDSA', () => {
         } else if (test.result === 'invalid') {
           let failed = false;
           try {
-            failed = !CURVE.verify(test.sig, m, pubKey.toBytes());
+            failed = !CURVE.verify(test.sig, m, pubKey.toBytes(), { lowS: hasLowS, format: 'der' });
           } catch (error) {
             failed = true;
           }

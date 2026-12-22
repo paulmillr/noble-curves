@@ -938,12 +938,14 @@ export function weierstrassN<T>(
       const { clearCofactor } = extraOpts;
       if (cofactor === _1n) return this; // Fast-path
       if (clearCofactor) return clearCofactor(Point, this) as Point;
-      return this.multiplyUnsafe(cofactor);
+      // BN254 G2's cofactor exceeds the scalar field order. Use the full cofactor.
+      return cofactor < Fn.ORDER
+        ? this.multiplyUnsafe(cofactor)
+        : wnaf._unsafeLadder(this, cofactor);
     }
 
     isSmallOrder(): boolean {
-      // can we use this.clearCofactor()?
-      return this.multiplyUnsafe(cofactor).is0();
+      return this.clearCofactor().is0();
     }
 
     toBytes(isCompressed = true): Uint8Array {

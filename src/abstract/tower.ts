@@ -183,7 +183,7 @@ class _Field2 implements mod.IField<Fp2> {
     this.Fp = Fp;
     this.ORDER = FP2_ORDER;
     this.BITS = bitLen(FP2_ORDER);
-    this.BYTES = Math.ceil(bitLen(FP2_ORDER) / 8);
+    this.BYTES = 2 * Fp.BYTES; // Two separately encoded base-field limbs
     this.isLE = Fp.isLE;
     this.ZERO = { c0: Fp.ZERO, c1: Fp.ZERO };
     this.ONE = { c0: Fp.ONE, c1: Fp.ZERO };

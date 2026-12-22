@@ -7,7 +7,6 @@ import { getTypeTestsNonUi8a, json, txt } from './utils.js';
 import {
   bytesToNumberBE,
   mod,
-  normVerifySig,
   numberToBytesBE,
   schnorr,
   secp,
@@ -259,15 +258,8 @@ describe('secp256k1 static vectors', () => {
 
         const m = h(hexToBytes(test.msg));
         if (test.result === 'valid' || test.result === 'acceptable') {
-          let sig;
-          try {
-            sig = sigFromDER(test.sig);
-          } catch (e) {
-            // These old Wycheproof vectors which allows invalid behaviour of DER parser
-            if (e.message === 'Invalid signature integer: negative') continue;
-            throw e;
-          }
-          const verified = secp.verify(normVerifySig(test.sig), m, pubKey);
+          const sig = sigFromDER(test.sig);
+          const verified = secp.verify(test.sig, m, pubKey, { format: 'der' });
           if (sig.hasHighS()) {
             eql(verified, false);
           } else {
@@ -276,7 +268,7 @@ describe('secp256k1 static vectors', () => {
         } else if (test.result === 'invalid') {
           let failed = false;
           try {
-            const verified = secp.verify(test.sig, m, pubKey);
+            const verified = secp.verify(test.sig, m, pubKey, { format: 'der' });
             if (!verified) failed = true;
           } catch (error) {
             failed = true;
@@ -664,6 +656,15 @@ describe('verify()', () => {
 
 describe('secp256k1 schnorr.sign()', () => {
   if (!schnorr) return;
+  should('taggedHash accepts arbitrary UTF-8 tags', () => {
+    const hash = selectHash(secp);
+    const msg = Uint8Array.of(1, 2, 3);
+    for (const tag of ['toString', 'π']) {
+      const prefix = hash(new TextEncoder().encode(tag));
+      const expected = hash.create().update(prefix).update(prefix).update(msg).digest();
+      eql(schnorr.utils.taggedHash(tag, msg), expected);
+    }
+  });
   // index,secret key,public key,aux_rand,message,signature,verification result,comment
   const VECTORS_bip340 = txt('vectors/secp256k1/schnorr.csv', ',').slice(1, -1);
   for (let vec of VECTORS_bip340) {

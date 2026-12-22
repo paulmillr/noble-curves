@@ -10,6 +10,15 @@ const CROSS_PATH_GZ = './vectors/bn254/cross1000.json.gz'; // bundler hint: read
 
 describe('bn254', () => {
   const { Fp2, Fp6, Fp12 } = bn254.fields;
+  should('clears the G2 cofactor even when it exceeds the scalar field order', () => {
+    const { Point } = bn254.G2;
+    const { h, n } = Point.CURVE();
+    eql(h > n, true);
+    eql(Point.BASE.clearCofactor().equals(Point.BASE.multiplyUnsafe(h % n)), true);
+    eql(Point.ZERO.clearCofactor().is0(), true);
+    throws(() => Point.BASE.multiplyUnsafe(h), /invalid scalar/);
+  });
+
   should('Fp2', () => {
     const x = {
       c0: 9175274256610746571769806138441460978067247223835479920885065774008687444157n,

@@ -572,7 +572,7 @@ export function precomputeMSMUnsafe<P extends CurvePoint<any, P>, PC extends Cur
   });
   return (scalars: bigint[]): P => {
     validateMSMScalars(scalars, fieldN);
-    if (scalars.length > points.length)
+    if (scalars.length > tables.length)
       throw new Error('array of scalars must be smaller than array of points');
     let res = zero;
     for (let i = 0; i < chunks; i++) {

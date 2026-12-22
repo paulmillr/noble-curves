@@ -1171,6 +1171,25 @@ describe('bls12-381 verify', () => {
   });
 
   describe('batch', () => {
+    should('verification is independent of reusing the same message point', () => {
+      for (const [suite, Pub, Sig] of [
+        [blsl, G1Point, G2Point],
+        [blss, G2Point, G1Point],
+      ]) {
+        const m1 = suite.hash(utf8ToBytes('first'));
+        const m2 = suite.hash(utf8ToBytes('second'));
+        const pk = suite.getPublicKey(2n);
+        const sig = suite.sign(m1, 2n);
+        const other = suite.getPublicKey(3n);
+        const keys = [pk, other, other.negate()];
+        for (const m of [m2, Sig.fromAffine(m2.toAffine())]) {
+          eql(suite.verifyBatch(sig, [m1, m2, m], keys), true);
+        }
+        eql(suite.verifyBatch(sig, [m1, m1], [pk, Pub.ZERO]), false);
+        eql(suite.verifyBatch(sig, [m1, Sig.ZERO, Sig.ZERO], keys), false);
+      }
+    });
+
     should('verify multi-signature', () => {
       fc.assert(
         // @ts-ignore

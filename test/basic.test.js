@@ -10,6 +10,7 @@ import { createCurve } from '../esm/_shortw_utils.js';
 import { precomputeMSMUnsafe } from '../esm/abstract/curve.js';
 import { twistedEdwards } from '../esm/abstract/edwards.js';
 import { Field } from '../esm/abstract/modular.js';
+import { tower12 } from '../esm/abstract/tower.js';
 import { bls12_381 } from '../esm/bls12-381.js';
 import { bn254 } from '../esm/bn254.js';
 import { ed25519, ed25519ctx, ed25519ph, ristretto255, x25519 } from '../esm/ed25519.js';
@@ -1027,6 +1028,31 @@ for (const name in CURVES) {
 }
 
 describe('edge cases', () => {
+  should('precomputeMSMUnsafe keeps the original point count', () => {
+    const { Point } = secp256k1;
+    const points = [Point.BASE];
+    const mul = precomputeMSMUnsafe(Point, Point.Fn, points, 2);
+    points.length = 0;
+    eql(mul([1n]).equals(Point.BASE), true);
+    points.push(Point.BASE, Point.BASE);
+    throws(() => mul([1n, 0n]), /array of scalars/);
+  });
+
+  should('tower byte lengths match the encoded limbs even when p² fits in one byte', () => {
+    const { Fp2, Fp6, Fp12 } = tower12({
+      ORDER: 7n,
+      X_LEN: 4,
+      FP2_NONRESIDUE: [2n, 1n],
+      Fp2mulByB: (num) => num,
+      Fp12finalExponentiate: (num) => num,
+    });
+    const x = Fp12.fromBigTwelve([1n, 2n, 3n, 4n, 5n, 6n, 0n, 1n, 2n, 3n, 4n, 5n]);
+    eql([Fp2.BYTES, Fp6.BYTES, Fp12.BYTES], [2, 6, 12]);
+    eql(Fp2.fromBytes(Fp2.toBytes(x.c0.c1)), x.c0.c1);
+    eql(Fp6.fromBytes(Fp6.toBytes(x.c1)), x.c1);
+    eql(Fp12.fromBytes(Fp12.toBytes(x)), x);
+  });
+
   should('bigInt private keys', () => {
     // Doesn't support bigints anymore
     throws(() => ed25519.sign(Uint8Array.of(), 123n));
@@ -1130,6 +1156,11 @@ describe('Pairings', () => {
       const CURVE_ORDER = curve.ORDER;
       const G1 = G1Point.BASE;
       const G2 = G2Point.BASE;
+
+      should('G2.isSmallOrder handles large cofactors', () => {
+        eql(G2.isSmallOrder(), false);
+        eql(G2Point.ZERO.isSmallOrder(), true);
+      });
 
       should('creates negative G1 pairing', () => {
         const p1 = pairing(G1, G2);
