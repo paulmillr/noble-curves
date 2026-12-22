@@ -1,0 +1,33 @@
+name: Test legacy Node.js
+on:
+  - push
+  - pull_request
+permissions:
+  contents: read
+jobs:
+  test:
+    name: Node.js ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [14, 16, 18]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: true
+          persist-credentials: false
+      # Use a modern npm for the v3 lockfile before switching to the test runtime.
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      # npm test uses --disable-warning, which these versions do not support.
+      - if: matrix.node == 14
+        run: node --unhandled-rejections=strict test/index.js
+      - if: matrix.node != 14
+        run: node --experimental-global-webcrypto test/index.js

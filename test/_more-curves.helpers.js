@@ -2,8 +2,8 @@
 import { sha224, sha256, sha512 } from '@noble/hashes/sha2.js';
 import { createCurve } from '../esm/_shortw_utils.js';
 import { Field } from '../esm/abstract/modular.js';
-import curvesInit from './vectors/curves-init.json' with { type: 'json' };
-const { categories: JSON_CATEGORIES } = curvesInit;
+import { json } from './utils.js';
+const { categories: JSON_CATEGORIES } = json('./vectors/curves-init.json');
 
 // NIST secp192r1 aka p192
 // https://www.secg.org/sec2-v2.pdf

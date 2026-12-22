@@ -44,6 +44,8 @@ const CURVES = {
 
 const MSG = new Uint8Array([1, 2, 3]);
 describe('webcrypto', () => {
+  // Node 14 has no Web Crypto API.
+  if (process?.versions?.node?.startsWith('14.')) return;
   const isDeno = process?.versions?.deno;
   const isBun = process?.versions?.bun;
   for (const c in CURVES) {
